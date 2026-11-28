@@ -23,6 +23,35 @@ const csp = [
 const nextConfig: NextConfig = {
   // pdfkit reads its font files from disk, so it must not be bundled
   serverExternalPackages: ["pdfkit"],
+  // Next's dependency tracer can't see pdfkit's dynamically-loaded standard-font
+  // metrics (js/standard-fonts/*.cjs) or AFM data (js/data/*.afm), so on Vercel the
+  // serverless bundle ships without them and PDF generation fails with MODULE_NOT_FOUND.
+  // Force-include them for every route that renders an invoice PDF:
+  //  - /invoice/[id]/pdf          → invoicePdf() directly
+  //  - /api/admin/orders/[id]     → setOrderStatus() attaches the invoice to the "shipped" email
+  //  - /api/orders, .../cancel, /api/cron/expire-orders → also reach setOrderStatus()
+  outputFileTracingIncludes: {
+    "/invoice/[id]/pdf": [
+      "./node_modules/pdfkit/js/standard-fonts/**/*",
+      "./node_modules/pdfkit/js/data/**/*",
+    ],
+    "/api/admin/orders/[id]": [
+      "./node_modules/pdfkit/js/standard-fonts/**/*",
+      "./node_modules/pdfkit/js/data/**/*",
+    ],
+    "/api/orders": [
+      "./node_modules/pdfkit/js/standard-fonts/**/*",
+      "./node_modules/pdfkit/js/data/**/*",
+    ],
+    "/api/orders/[id]/cancel": [
+      "./node_modules/pdfkit/js/standard-fonts/**/*",
+      "./node_modules/pdfkit/js/data/**/*",
+    ],
+    "/api/cron/expire-orders": [
+      "./node_modules/pdfkit/js/standard-fonts/**/*",
+      "./node_modules/pdfkit/js/data/**/*",
+    ],
+  },
   async headers() {
     return [
       {
