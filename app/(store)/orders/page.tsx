@@ -10,7 +10,7 @@ export const metadata = { title: "My orders" };
 
 export default async function MyOrders() {
   const user = (await getServerSession(authOptions))?.user as any;
-  if (!user) redirect("/login");
+  if (!user) redirect("/login?next=/orders");
   const orders = await prisma.order.findMany({ where: { userId: user.id }, orderBy: { createdAt: "desc" } });
   return (
     <main className="max-w-xl mx-auto p-4 space-y-3">

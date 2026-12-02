@@ -8,7 +8,7 @@ export const metadata = { title: "Wishlist" };
 
 export default async function Wishlist() {
   const user = (await getServerSession(authOptions))?.user as any;
-  if (!user) redirect("/login");
+  if (!user) redirect("/login?next=/wishlist");
 
   const rows = await prisma.wishlist.findMany({ where: { userId: user.id }, orderBy: { createdAt: "desc" } });
   const products = await prisma.product.findMany({
