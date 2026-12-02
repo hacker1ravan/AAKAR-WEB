@@ -13,7 +13,10 @@ const schema = z.object({
 
 export async function POST(req: Request) {
   const user = await requireUser(); // guests can ask for a quote too
-  if (!user && !(await rateLimit(`quote:${clientIp(req)}`, 120, 600))) return fail("Too many requests. Try again shortly.", 429);
+  // Rate-limited for everyone (by account when logged in, else by address). This quote applies the
+  // coupon, so an unlimited logged-in caller could otherwise brute-force valid coupon codes here.
+  const quoteKey = user ? `quote-u:${user.id}` : `quote:${clientIp(req)}`;
+  if (!(await rateLimit(quoteKey, 120, 600))) return fail("Too many requests. Try again shortly.", 429);
   const p = schema.safeParse(await req.json().catch(() => null));
   if (!p.success) return fail("Invalid input");
 

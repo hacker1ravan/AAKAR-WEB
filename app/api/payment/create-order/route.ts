@@ -3,9 +3,14 @@ import { razorpay } from "@/lib/razorpay";
 import { getSettings } from "@/lib/settings";
 import { canAccessOrder } from "@/lib/orderAccess";
 import { reportError } from "@/lib/monitor";
+import { rateLimit, clientIp } from "@/lib/rateLimit";
 import { ok, fail } from "@/lib/api";
 
 export async function POST(req: Request) {
+  // Cap how often one connection can kick off a payment. Generous enough for normal retries
+  // (a real customer hits this a few times); blocks scripted abuse of Razorpay order creation.
+  if (!(await rateLimit(`payinit:${clientIp(req)}`, 30, 600)))
+    return fail("Too many attempts. Please wait a moment and try again.", 429);
   const body = await req.json().catch(() => ({}));
   const order = await prisma.order.findUnique({
     where: { id: String(body.orderId) },

@@ -1,9 +1,12 @@
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { adminRoute, ok, fail } from "@/lib/api";
+import { rateLimit, clientIp } from "@/lib/rateLimit";
 import { productSchema } from "@/lib/schemas";
 
-export const GET = async (_: Request, ctx: { params: Promise<{ id: string }> }) => {
+export const GET = async (req: Request, ctx: { params: Promise<{ id: string }> }) => {
+  if (!(await rateLimit(`product:${clientIp(req)}`, 120, 600)))
+    return fail("Too many requests. Try again shortly.", 429);
   const { id } = await ctx.params;
   const p = await prisma.product.findUnique({ where: { id }, include: { variants: true } });
   return p && p.active ? ok(p) : fail("Not found", 404);
