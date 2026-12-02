@@ -43,7 +43,7 @@ export default async function ProductPage({ params }: P) {
     prisma.review.findMany({ where: { productId: p.id, status: "approved" }, orderBy: { createdAt: "desc" }, take: 50 }),
     user
       ? prisma.order.findFirst({
-          where: { userId: user.id, status: "delivered", items: { some: { variantId: { in: variantIds } } } },
+          where: { userId: user.id, status: "delivered", items: { some: { OR: [{ productId: p.id }, { variantId: { in: variantIds } }] } } },
           select: { id: true },
         })
       : null,

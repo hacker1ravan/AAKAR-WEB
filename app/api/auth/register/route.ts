@@ -30,8 +30,9 @@ export async function POST(req: Request) {
     await issueVerification(existing, { name, password: hash });
   } else if (existing.role === "customer" && !existing.emailVerified) {
     // Registered before but never confirmed the email: the real owner of the mailbox can take it over.
-    const user = await prisma.user.update({ where: { id: existing.id }, data: { name, password: hash } });
-    await issueVerification(user);
+    // The new name/password wait in the verification record and apply only once the link is used, so
+    // an unverified account's credentials cannot be overwritten by someone who only knows the email.
+    await issueVerification(existing, { name, password: hash });
   } else {
     return fail("Email already registered. Log in, or reset your password if you forgot it.", 409);
   }
