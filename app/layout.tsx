@@ -5,6 +5,7 @@ import "./globals.css";
 import { cld } from "@/lib/img";
 import Providers from "./providers";
 import { getSettings } from "@/lib/settings";
+import { SpeedInsights } from "@vercel/speed-insights/next";
 
 const sans = Inter({ subsets: ["latin"], display: "swap", variable: "--font-sans" });
 const serif = Playfair_Display({ subsets: ["latin"], display: "swap", weight: ["500", "600", "700"], variable: "--font-serif" });
@@ -58,6 +59,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         }
       >
         <Providers>{children}</Providers>
+        <SpeedInsights />
       </body>
     </html>
   );
