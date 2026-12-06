@@ -28,6 +28,7 @@
     "next-auth": "^4.24.11",
     "nodemailer": "^7.0.13",
     "pdfkit": "^0.20.2",
+    "pg-sdk-node": "^2.0.2",
     "qrcode": "^1.5.4",
     "razorpay": "^2.9.5",
     "react": "^19.0.0",

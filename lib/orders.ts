@@ -211,3 +211,36 @@ export async function markOrderPaid(razorpayOrderId: string, paymentId: string) 
     "Open the admin panel to process it.",
   ]);
 }
+
+// PhonePe equivalent of markOrderPaid. Used by both the PhonePe status route and its
+// webhook, so it is keyed on the order's own phonepeMerchantOrderId and is safe to run twice.
+export async function markOrderPaidPhonePe(merchantOrderId: string, transactionId: string) {
+  const claimed = await prisma.order.updateMany({
+    where: { phonepeMerchantOrderId: merchantOrderId, status: "pending" },
+    data: { status: "paid", phonepeTransactionId: transactionId },
+  });
+
+  if (claimed.count === 0) {
+    // Paid for an order we already cancelled (for example, unpaid orders expire after an hour)
+    const o = await prisma.order.findUnique({ where: { phonepeMerchantOrderId: merchantOrderId } });
+    if (o?.status === "cancelled" && !o.phonepeTransactionId) {
+      await prisma.order.update({ where: { id: o.id }, data: { phonepeTransactionId: transactionId } });
+      const s = await getSettings();
+      await sendMail(s.contactEmail, "Refund needed: paid for a cancelled order", [
+        `Order #${o.id.slice(-8).toUpperCase()} was cancelled but the customer paid (PhonePe transaction ${transactionId}).`,
+        "Please refund it from the PhonePe dashboard.",
+      ]);
+    }
+    return;
+  }
+
+  const order = await prisma.order.findUnique({ where: { phonepeMerchantOrderId: merchantOrderId } });
+  if (!order) return;
+
+  await setOrderStatus(order.id, "paid", { note: "Payment received (PhonePe)" });
+  const s = await getSettings();
+  await sendMail(s.contactEmail, `New order #${order.id.slice(-8).toUpperCase()}`, [
+    `Total: ₹${(order.total / 100).toFixed(2)}`,
+    "Open the admin panel to process it.",
+  ]);
+}

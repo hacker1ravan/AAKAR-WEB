@@ -35,6 +35,7 @@ export default function Checkout() {
   const [couponMsg, setCouponMsg] = useState("");
   const [couponStatus, setCouponStatus] = useState<"" | "ok" | "error">("");
   const [choice, setChoice] = useState<"online" | "cod">("online");
+  const [gateway, setGateway] = useState<"razorpay" | "phonepe">("razorpay");
   const [quote, setQuote] = useState<any>(null);
 
   const itemsKey = JSON.stringify(items.map((i) => [i.variantId, i.qty]));
@@ -88,11 +89,11 @@ export default function Checkout() {
     run(async () => {
       if (blocked) throw new Error("Sorry, we do not deliver to this pincode yet");
       if (!v.shippingState) throw new Error("Please choose your state");
-      if (method === "online" && !window.Razorpay)
+      if (method === "online" && gateway === "razorpay" && !window.Razorpay)
         throw new Error("Payment window is still loading. Try again in a moment.");
 
       // reuse the same order if the customer retries with identical details
-      const sig = JSON.stringify([v, itemsKey, coupon, method, saveAddress]);
+      const sig = JSON.stringify([v, itemsKey, coupon, method, gateway, saveAddress]);
       if (pending.current?.sig !== sig) {
         const { guestEmail, ...address } = v;
         const r = await api("/api/orders", "POST", {
@@ -111,6 +112,14 @@ export default function Checkout() {
       };
 
       if (method === "cod") return finish();
+
+      // PhonePe is a redirect flow: send the customer to PhonePe's hosted page. The cart is
+      // cleared on the return page once the payment is confirmed.
+      if (gateway === "phonepe") {
+        const pp = await api("/api/payment/phonepe/create", "POST", { orderId, accessToken: token });
+        window.location.href = pp.redirectUrl;
+        return;
+      }
 
       const rp = await api("/api/payment/create-order", "POST", { orderId, accessToken: token });
       await new Promise<void>((resolve, reject) => {
@@ -231,6 +240,19 @@ export default function Checkout() {
                   : "Enter your pincode to check Cash on Delivery."}
               </p>
             )}
+          </Section>
+        )}
+
+        {method === "online" && (
+          <Section title="Pay with">
+            <label className={`flex items-center gap-2.5 rounded-[var(--radius-sm)] border p-3 text-sm cursor-pointer transition ${gateway === "razorpay" ? "border-[var(--accent)] bg-[color-mix(in_oklab,var(--accent)_8%,transparent)]" : "border-[var(--line-strong)] hover:border-[var(--muted)]"}`}>
+              <input type="radio" checked={gateway === "razorpay"} onChange={() => setGateway("razorpay")} />
+              Razorpay (UPI, cards, netbanking)
+            </label>
+            <label className={`flex items-center gap-2.5 rounded-[var(--radius-sm)] border p-3 text-sm cursor-pointer transition ${gateway === "phonepe" ? "border-[var(--accent)] bg-[color-mix(in_oklab,var(--accent)_8%,transparent)]" : "border-[var(--line-strong)] hover:border-[var(--muted)]"}`}>
+              <input type="radio" checked={gateway === "phonepe"} onChange={() => setGateway("phonepe")} />
+              PhonePe (UPI, cards, wallet)
+            </label>
           </Section>
         )}
 

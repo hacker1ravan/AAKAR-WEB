@@ -9,20 +9,20 @@ datasource db {
 }
 
 model User {
-  id        String   @id @default(cuid())
-  email     String   @unique
-  password  String
-  name      String?
-  role      String   @default("customer") // customer, admin, guest (checked out without an account) or deleted
-  emailVerified DateTime?
-  sessionVersion Int      @default(0)   // raising this logs the user out everywhere
-  totpSecret     String?               // two-factor secret, stored encrypted
-  totpEnabled    Boolean  @default(false)
-  totpLastStep   Int      @default(0)  // stops a code from being used twice
-  recoveryCodes  String[] @default([]) // hashed one-time backup codes
-  createdAt DateTime @default(now())
-  orders    Order[]
-  addresses Address[]
+  id             String    @id @default(cuid())
+  email          String    @unique
+  password       String
+  name           String?
+  role           String    @default("customer") // customer, admin, guest (checked out without an account) or deleted
+  emailVerified  DateTime?
+  sessionVersion Int       @default(0) // raising this logs the user out everywhere
+  totpSecret     String? // two-factor secret, stored encrypted
+  totpEnabled    Boolean   @default(false)
+  totpLastStep   Int       @default(0) // stops a code from being used twice
+  recoveryCodes  String[]  @default([]) // hashed one-time backup codes
+  createdAt      DateTime  @default(now())
+  orders         Order[]
+  addresses      Address[]
 }
 
 model Product {
@@ -40,6 +40,7 @@ model Product {
   createdAt    DateTime  @default(now())
   variants     Variant[]
   reviews      Review[]
+
   @@index([active, createdAt])
   @@index([category])
 }
@@ -51,6 +52,7 @@ model Variant {
   stock     Int
   product   Product @relation(fields: [productId], references: [id])
   productId String
+
   @@index([productId])
 }
 
@@ -65,34 +67,37 @@ model Category {
 }
 
 model Order {
-  id                String          @id @default(cuid())
-  user              User            @relation(fields: [userId], references: [id])
-  userId            String
-  accessToken       String          @unique // lets guests open their order and invoice from the email link
-  invoiceNo         Int             @unique @default(autoincrement())
-  status            String          @default("pending")
-  paymentMethod     String          @default("online")
-  subtotal          Int             @default(0)
-  shipping          Int             @default(0)
-  discount          Int             @default(0)
-  codFee            Int             @default(0)
-  couponCode        String          @default("")
-  total             Int
-  razorpayOrderId   String?         @unique
-  razorpayPaymentId String?
-  shippingName      String          @default("")
-  shippingPhone     String          @default("")
-  shippingPincode   String          @default("")
-  shippingState     String          @default("") // GST state code, for CGST/SGST or IGST
-  shippingAddress   String          @default("")
-  courier           String          @default("")
-  trackingNumber    String          @default("")
-  trackingUrl       String          @default("")
-  createdAt         DateTime        @default(now())
-  deliveredAt       DateTime?
-  items             OrderItem[]
-  events            OrderEvent[]
-  returns           ReturnRequest[]
+  id                     String          @id @default(cuid())
+  user                   User            @relation(fields: [userId], references: [id])
+  userId                 String
+  accessToken            String          @unique // lets guests open their order and invoice from the email link
+  invoiceNo              Int             @unique @default(autoincrement())
+  status                 String          @default("pending")
+  paymentMethod          String          @default("online")
+  subtotal               Int             @default(0)
+  shipping               Int             @default(0)
+  discount               Int             @default(0)
+  codFee                 Int             @default(0)
+  couponCode             String          @default("")
+  total                  Int
+  razorpayOrderId        String?         @unique
+  razorpayPaymentId      String?
+  phonepeMerchantOrderId String?         @unique // our id sent to PhonePe (= order id); set when PhonePe is used
+  phonepeTransactionId   String? // PhonePe's transaction id once the payment completes
+  shippingName           String          @default("")
+  shippingPhone          String          @default("")
+  shippingPincode        String          @default("")
+  shippingState          String          @default("") // GST state code, for CGST/SGST or IGST
+  shippingAddress        String          @default("")
+  courier                String          @default("")
+  trackingNumber         String          @default("")
+  trackingUrl            String          @default("")
+  createdAt              DateTime        @default(now())
+  deliveredAt            DateTime?
+  items                  OrderItem[]
+  events                 OrderEvent[]
+  returns                ReturnRequest[]
+
   @@index([userId])
   @@index([status, createdAt])
   @@index([createdAt])
@@ -112,6 +117,7 @@ model OrderItem {
   image     String @default("")
   gstRate   Int    @default(0)
   hsnCode   String @default("")
+
   @@index([orderId])
   @@index([productId])
 }
@@ -123,6 +129,7 @@ model OrderEvent {
   status    String
   note      String   @default("")
   createdAt DateTime @default(now())
+
   @@index([orderId])
 }
 
@@ -135,6 +142,7 @@ model ReturnRequest {
   status    String   @default("requested")
   adminNote String   @default("")
   createdAt DateTime @default(now())
+
   @@unique([orderId]) // one return request per order; blocks the double-submit race (and double refunds)
   @@index([status])
 }
@@ -159,6 +167,7 @@ model PasswordReset {
   tokenHash String   @unique
   expiresAt DateTime
   createdAt DateTime @default(now())
+
   @@index([userId])
 }
 
@@ -166,6 +175,7 @@ model RateLimit {
   key     String   @id
   count   Int
   resetAt DateTime
+
   @@index([resetAt])
 }
 
@@ -272,6 +282,7 @@ model Address {
   address   String
   isDefault Boolean  @default(false)
   createdAt DateTime @default(now())
+
   @@index([userId])
 }
 
@@ -279,10 +290,11 @@ model EmailVerification {
   id              String   @id @default(cuid())
   userId          String
   tokenHash       String   @unique
-  pendingName     String?  // set when a guest later registers: applied only after the email is verified
+  pendingName     String? // set when a guest later registers: applied only after the email is verified
   pendingPassword String?
   expiresAt       DateTime
   createdAt       DateTime @default(now())
+
   @@index([userId])
 }
 
@@ -295,6 +307,7 @@ model AuditLog {
   target    String   @default("")
   details   String   @default("")
   ip        String   @default("")
+
   @@index([createdAt])
   @@index([userId])
 }
