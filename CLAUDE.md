@@ -16,7 +16,7 @@ Concretely, a "UI/UX improvement" may touch: Tailwind/`className` values, `app/g
 ## Stack
 
 - **Next.js 15** (App Router, RSC) · **React 19** · **TypeScript** · **Tailwind CSS v4** (`@tailwindcss/postcss`)
-- **Prisma** + **PostgreSQL** · **NextAuth** (credentials + TOTP 2FA) · **Razorpay** (payments) · **Cloudinary** (images) · **Nodemailer** (email) · **pdfkit**/**qrcode** (invoices/labels) · **zod** (validation)
+- **Prisma** + **PostgreSQL** · **NextAuth** (credentials + TOTP 2FA) · **Razorpay** + **PhonePe** (payments; chosen at checkout) · **Cloudinary** (images) · **Nodemailer** email (**Brevo** or **Zoho** SMTP, switched by `EMAIL_PROVIDER`) · **pdfkit**/**qrcode** (invoices/labels) · **zod** (validation)
 - Scripts: `dev`, `build`, `typecheck` (`tsc --noEmit`), `deploy-build` (`prisma migrate deploy && next build`), `db:migrate`, `db:seed`, `db:demo`, `test:e2e`.
 - **Deploy:** Vercel, production branch = `main`, project `aakar-web-k1zu` (prod URL `https://aakar-web-k1zu.vercel.app/`). `vercel.json` sets build command to `deploy-build` so migrations apply on deploy.
 
@@ -47,7 +47,8 @@ app/layout.tsx  Root layout — injects admin-editable brand tokens onto <body>
 /products              (store)/products/page.tsx   Catalog (filters by category/search)
 /products/[id]         (store)/products/[id]/page.tsx  PDP: gallery, add-to-cart, reviews, size chart
 /cart                  (store)/cart/page.tsx       Cart (client; CartProvider + localStorage)
-/checkout              (store)/checkout/page.tsx   Checkout → quote → Razorpay
+/checkout              (store)/checkout/page.tsx   Checkout → quote → pay online (Razorpay modal OR PhonePe redirect) / COD
+/checkout/phonepe-return  (store)/checkout/phonepe-return/page.tsx  Lands here after PhonePe redirect: confirms status, clears cart, forwards
 /wishlist              (store)/wishlist/page.tsx   Wishlist (WishlistProvider)
 /orders, /orders/[id]  (store)/orders/...          Order history + detail
 /account               (store)/account/page.tsx    + ProfileForm, PasswordForm, AddressBook, PrivacyForm
@@ -86,10 +87,12 @@ account/     profile, password, addresses(+[id]), delete, export            (sel
 cart/        validate                                                        (reconcile stale localStorage cart)
 checkout/    quote                       → lib/pricing  (preview totals)
 payment/     create-order, verify        → Razorpay + HMAC (lib/crypto, lib/razorpay)
+             phonepe/create, phonepe/status → PhonePe redirect flow (lib/phonepe, pg-sdk-node)
 orders/      route (create), [id]/cancel → lib/pricing, lib/stock
 returns/     route                        (one ReturnRequest per order; refund guard)
 reviews/, wishlist/, contact/, pincode/, products(+[id])
 webhooks/    razorpay                     (payment backstop, HMAC-verified)
+             phonepe                      (payment backstop, SDK validateCallback)
 cron/        expire-orders               → lib/expiry (release stock on unpaid orders)
 admin/       products, categories, banners, coupons, orders(+[id],export), customers(+export),
              returns(+[id]), reviews(+[id]), pages/[slug], variants/[id], settings, upload (Cloudinary),
@@ -138,7 +141,7 @@ erDiagram
 - **User** — role (customer/admin/guest/deleted), bcrypt password, `sessionVersion` (force-logout), TOTP 2FA (`totpSecret` encrypted, `recoveryCodes` hashed), `emailVerified`.
 - **Product** — price in paise (Int), `images[]`, `category` (string → Category.name, not FK), `gstRate`/`hsnCode`; **Variant** (size/color/stock).
 - **Category** — unique name, `active` (inactive ⇒ products not for sale), `position`, `sizeChart`.
-- **Order** — status, `paymentMethod`, money fields in paise (subtotal/shipping/discount/codFee/total), `razorpayOrderId`/`razorpayPaymentId`, shipping+GST state, tracking; `accessToken` (guest link), `invoiceNo` (autoincrement). **OrderItem** (snapshotted name/price/gst), **OrderEvent** (status history).
+- **Order** — status, `paymentMethod` (`online`/`cod`; both Razorpay & PhonePe are `online`), money fields in paise (subtotal/shipping/discount/codFee/total), `razorpayOrderId`/`razorpayPaymentId`, `phonepeMerchantOrderId` (unique, = order id)/`phonepeTransactionId`, shipping+GST state, tracking; `accessToken` (guest link), `invoiceNo` (autoincrement). **OrderItem** (snapshotted name/price/gst), **OrderEvent** (status history).
 - **ReturnRequest** — `@@unique([orderId])` = one per order (blocks double-refund race).
 - **Coupon** — type/value/minOrder/maxDiscount/usage + perUserLimit/usedCount.
 - **Banner** — imageUrl/title/subtitle/buttonText/linkUrl/position/active/starts-ends (drives BannerSlider).
@@ -155,16 +158,22 @@ erDiagram
 flowchart LR
   Cart[Cart client + localStorage] --> V[/api/cart/validate/]
   Cart --> Q[/api/checkout/quote/] --> P1[lib/pricing]
-  Cart --> CO[/api/payment/create-order/] --> RZ((Razorpay))
-  RZ --> VF[/api/payment/verify/] -->|HMAC ok| ORD[/api/orders → Order + decrement stock/]
+  Cart --> ORD0[/api/orders → Order pending + decrement stock/]
+  ORD0 -->|gateway=razorpay| CO[/api/payment/create-order/] --> RZ((Razorpay modal))
+  RZ --> VF[/api/payment/verify/] -->|HMAC ok| PAID[Order paid]
   RZ -.backstop.-> WH[/api/webhooks/razorpay/]
-  P1 --- ORD
+  ORD0 -->|gateway=phonepe| PC[/api/payment/phonepe/create/] --> PP((PhonePe redirect))
+  PP --> RET[/checkout/phonepe-return → /api/payment/phonepe/status/] -->|COMPLETED| PAID
+  PP -.backstop.-> WH2[/api/webhooks/phonepe/]
+  P1 --- ORD0
 ```
-`lib/pricing.ts` computes subtotal/coupon/shipping/COD/total and is imported by `checkout/quote`, `orders`, `pincode`. HMAC in `lib/crypto.ts`; client `razorpay` created lazily in `lib/razorpay.ts`. Unpaid orders expire via `api/cron/expire-orders` → `lib/expiry.ts` (releases stock).
+The order is created first (status `pending`); the **gateway is chosen at the payment step**, not at order creation, so `paymentMethod` stays `online`/`cod` and pricing/expiry/COD logic is gateway-agnostic. `lib/pricing.ts` computes subtotal/coupon/shipping/COD/total and is imported by `checkout/quote`, `orders`, `pincode`. Razorpay: HMAC in `lib/crypto.ts`, client created lazily in `lib/razorpay.ts`, in-page modal. PhonePe: `lib/phonepe.ts` (lazy `pg-sdk-node` Standard Checkout v2, sandbox unless `PHONEPE_ENV=production`), redirect flow, `lib/orders.markOrderPaidPhonePe` mirrors `markOrderPaid`. Both gateways are dormant until their env keys are set. Unpaid orders expire via `api/cron/expire-orders` → `lib/expiry.ts` (releases stock).
 
 **Auth / admin gate:** NextAuth credentials → optional 2FA (`lib/auth.ts`, `lib/totp.ts`). `middleware.ts` guards `/admin/**` (role=admin; if `ADMIN_REQUIRE_2FA=1`, non-2FA admins are forced to `/admin/security`). Server routes re-check via `lib/requireAdmin`.
 
-**Returns/refunds:** `api/returns` creates one ReturnRequest/order; admin resolves in `api/admin/returns/[id]` (refund is full-order-total only). Cancelling a paid order restocks but does **not** auto-refund (admin nudged to refund in Razorpay).
+**Returns/refunds:** `api/returns` creates one ReturnRequest/order; admin resolves in `api/admin/returns/[id]` (refund is full-order-total only). Cancelling a paid order restocks but does **not** auto-refund (admin nudged to refund manually in the payment gateway — Razorpay or PhonePe).
+
+**Email transport:** `lib/mailer.ts` is provider-agnostic: `EMAIL_PROVIDER` (`brevo` default, or `zoho`) picks the Nodemailer transport; the other configured provider is an automatic fallback on send failure. Brevo = `SMTP_*`; Zoho = `ZOHO_SMTP_HOST`/`ZOHO_SMTP_PORT`/`ZOHO_EMAIL`/`ZOHO_APP_PASSWORD` (From forced to `ZOHO_EMAIL`). This is transport only — templates and triggers are unchanged.
 
 ---
 
@@ -177,9 +186,9 @@ flowchart LR
 | `auth.ts`, `totp.ts`, `crypto.ts` | NextAuth config + 2FA + secret encryption/HMAC. |
 | `requireUser.ts`, `requireAdmin.ts`, `orderAccess.ts` | Access guards. |
 | `schemas.ts`, `api.ts`, `safeNext.ts` | zod validation, route-param typing, safe redirects. |
-| `razorpay.ts`, `pricing.ts`, `gst.ts`, `invoice.ts`, `invoicePdf.ts` | Payments, GST (CGST/SGST/IGST), invoices/PDF. |
+| `razorpay.ts`, `phonepe.ts`, `pricing.ts`, `gst.ts`, `invoice.ts`, `invoicePdf.ts` | Payment gateways (Razorpay client; PhonePe `pg-sdk-node` client), GST (CGST/SGST/IGST), invoices/PDF. |
 | `img.ts`, `cloudinary.ts` | Cloudinary URLs (used by `Photo`). |
-| `mailer.ts`, `verification.ts`, `token.ts`, `monitor.ts` | Email, email-verification links, random tokens, error alerts. |
+| `mailer.ts`, `verification.ts`, `token.ts`, `monitor.ts` | Email transport (Brevo/Zoho via `EMAIL_PROVIDER` + fallback; templates untouched), email-verification links, random tokens, error alerts. |
 | `settings.ts`, `pages.ts`, `couriers.ts`, `constants.ts`, `format.ts`, `csv.ts`, `customers.ts` | Settings row, CMS, courier tracking links, constants, IST dates, CSV export, customer aggregation. |
 | `stock.ts`, `expiry.ts`, `orders.ts`, `rateLimit.ts`, `hooks.ts`, `fetcher.ts` | Low-stock alerts, order expiry, order helpers, rate limiting; client `useForm`/`useAction`, `fetcher`. |
 
