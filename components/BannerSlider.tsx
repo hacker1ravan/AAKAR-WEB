@@ -52,6 +52,8 @@ export default function BannerSlider({ banners }: { banners: B[] }) {
                 sizes="100vw"
                 alt={b.title}
                 loading={idx === 0 ? "eager" : "lazy"}
+                fetchPriority={idx === 0 ? "high" : "low"}
+                decoding="async"
                 className="w-full h-full object-cover will-change-transform"
                 style={idx === i ? { animation: "bannerKenBurns 7s ease-out forwards" } : undefined}
               />

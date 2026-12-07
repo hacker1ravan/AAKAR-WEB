@@ -58,6 +58,10 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           } as CSSProperties
         }
       >
+        {/* Open the connection to the image CDN early so the LCP image can
+            start downloading sooner (resource hints only — no SEO/meta change). */}
+        <link rel="preconnect" href="https://res.cloudinary.com" />
+        <link rel="dns-prefetch" href="https://res.cloudinary.com" />
         <Providers>{children}</Providers>
         <SpeedInsights />
       </body>

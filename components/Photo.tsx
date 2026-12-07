@@ -11,6 +11,7 @@ export default function Photo({
       sizes={sizes}
       alt={alt}
       loading={priority ? "eager" : "lazy"}
+      fetchPriority={priority ? "high" : undefined}
       decoding="async"
       className={className}
     />
