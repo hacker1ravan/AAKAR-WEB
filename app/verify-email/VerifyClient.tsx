@@ -1,15 +1,17 @@
 "use client";
 import { FormMessage } from "@/components/ui/fields";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { api } from "@/lib/fetcher";
 
 export default function VerifyClient({ token }: { token: string }) {
   const [state, setState] = useState<"working" | "done" | "error">(token ? "working" : "error");
   const [msg, setMsg] = useState(token ? "" : "This link is not valid.");
+  const started = useRef(false);
 
   useEffect(() => {
-    if (!token) return;
+    if (!token || started.current) return;
+    started.current = true;
     api("/api/auth/verify-email", "POST", { token })
       .then(() => setState("done"))
       .catch((e) => { setMsg(e.message); setState("error"); });

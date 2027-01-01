@@ -23,40 +23,54 @@ export async function POST(req: Request) {
   const row = await prisma.user.findUnique({ where: { id: user.id }, select: { password: true } });
   if (!row || !(await bcrypt.compare(p.data.password, row.password))) return fail("Your password is not correct");
 
-  const open = await prisma.order.count({
-    where: {
-      userId: user.id,
-      OR: [
-        { status: { in: ["pending", "paid", "processing", "shipped"] } },
-        { returns: { some: { status: { in: ["requested", "approved", "received"] } } } },
-      ],
-    },
-  });
-  if (open) return fail("You still have an order or return in progress. Please wait until it is finished, or cancel it, then try again.", 409);
-
   const id = user.id;
-  await prisma.$transaction([
-    prisma.address.deleteMany({ where: { userId: id } }),
-    prisma.wishlist.deleteMany({ where: { userId: id } }),
-    prisma.review.deleteMany({ where: { userId: id } }),
-    prisma.emailVerification.deleteMany({ where: { userId: id } }),
-    prisma.passwordReset.deleteMany({ where: { userId: id } }),
-    prisma.order.updateMany({
-      where: { userId: id },
-      data: { shippingName: "Deleted customer", shippingPhone: "", shippingAddress: "Removed at the customer's request" },
-    }),
-    prisma.user.update({
-      where: { id },
+  const randomPassword = await bcrypt.hash(newToken(), 10);
+  const res = await prisma.$transaction(async (tx) => {
+    const open = await tx.order.count({
+      where: {
+        userId: id,
+        OR: [
+          { status: { in: ["pending", "paid", "processing", "shipped"] } },
+          { returns: { some: { status: { in: ["requested", "approved", "received"] } } } },
+        ],
+      },
+    });
+    if (open) return "open" as const;
+
+    const claimed = await tx.user.updateMany({
+      where: { id, role: "customer" },
       data: {
         email: `deleted-${id}@deleted.invalid`,
         name: "Deleted customer",
-        password: await bcrypt.hash(newToken(), 10),
+        password: randomPassword,
         role: "deleted",
         emailVerified: null,
+        totpEnabled: false,
+        totpSecret: null,
+        totpLastStep: 0,
+        recoveryCodes: [],
         sessionVersion: { increment: 1 },
       },
-    }),
-  ]);
+    });
+    if (claimed.count !== 1) return "forbidden" as const;
+
+    await tx.address.deleteMany({ where: { userId: id } });
+    await tx.wishlist.deleteMany({ where: { userId: id } });
+    await tx.review.deleteMany({ where: { userId: id } });
+    await tx.emailVerification.deleteMany({ where: { userId: id } });
+    await tx.passwordReset.deleteMany({ where: { userId: id } });
+    await tx.order.updateMany({
+      where: { userId: id },
+      data: { shippingName: "Deleted customer", shippingPhone: "", shippingAddress: "Removed at the customer's request" },
+    });
+    return "ok" as const;
+  });
+
+  if (res === "open")
+    return fail("You still have an order or return in progress. Please wait until it is finished, or cancel it, then try again.", 409);
+  if (res === "forbidden")
+    return fail("This account cannot be deleted here.", 403);
+
   await audit({ actor: { id }, action: "customer deleted their account" }); // the log keeps no email address
   return ok();
 }

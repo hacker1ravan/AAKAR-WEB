@@ -34,9 +34,11 @@ export default function Checkout() {
   const [coupon, setCoupon] = useState("");
   const [couponMsg, setCouponMsg] = useState("");
   const [couponStatus, setCouponStatus] = useState<"" | "ok" | "error">("");
+  const [couponTick, setCouponTick] = useState(0);
   const [choice, setChoice] = useState<"online" | "cod">("online");
   const [gateway, setGateway] = useState<"razorpay" | "phonepe">("razorpay");
   const [quote, setQuote] = useState<any>(null);
+  const [quoteErr, setQuoteErr] = useState("");
 
   const itemsKey = JSON.stringify(items.map((i) => [i.variantId, i.qty]));
   const pin = /^[1-9]\d{5}$/.test(v.shippingPincode) ? v.shippingPincode : "";
@@ -58,9 +60,18 @@ export default function Checkout() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loggedIn]);
 
+  // Restore any pending order across full-page PhonePe redirects so retries do not duplicate orders.
+  useEffect(() => {
+    try {
+      const raw = sessionStorage.getItem("pendingOrder");
+      if (raw) pending.current = JSON.parse(raw);
+    } catch {}
+  }, []);
+
   useEffect(() => {
     if (!ready || status === "loading" || !items.length) return;
     let live = true;
+    setQuoteErr("");
     api("/api/checkout/quote", "POST", {
       items: items.map((i) => ({ variantId: i.variantId, qty: i.qty })),
       couponCode: coupon,
@@ -70,13 +81,18 @@ export default function Checkout() {
       .then((q) => {
         if (!live) return;
         setQuote(q);
+        setQuoteErr("");
         if (coupon && q.couponError) { setCouponMsg(q.couponError); setCouponStatus("error"); setCoupon(""); }
         else if (coupon) { setCouponMsg(`Coupon ${q.couponCode} applied`); setCouponStatus("ok"); }
       })
-      .catch((e) => { if (live) { setCouponMsg(e.message); setCouponStatus("error"); } });
+      .catch((e) => {
+        if (!live) return;
+        setQuote(null);
+        setQuoteErr(e instanceof Error ? e.message : "Could not calculate total");
+      });
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready, status, itemsKey, coupon, pin, choice]);
+  }, [ready, status, itemsKey, coupon, couponTick, pin, choice]);
 
   if (!ready || status === "loading") return <p className="p-6" role="status" aria-live="polite">Loading...</p>;
   if (!items.length) return <main className="p-6 text-center"><p>Your cart is empty.</p></main>;
@@ -88,12 +104,13 @@ export default function Checkout() {
     e.preventDefault();
     run(async () => {
       if (blocked) throw new Error("Sorry, we do not deliver to this pincode yet");
+      if (!quote) throw new Error(quoteErr || "Still calculating your total. Please try again in a moment.");
       if (!v.shippingState) throw new Error("Please choose your state");
       if (method === "online" && gateway === "razorpay" && !window.Razorpay)
         throw new Error("Payment window is still loading. Try again in a moment.");
 
       // reuse the same order if the customer retries with identical details
-      const sig = JSON.stringify([v, itemsKey, coupon, method, gateway, saveAddress]);
+      const sig = JSON.stringify([v, itemsKey, coupon, method]);
       if (pending.current?.sig !== sig) {
         const { guestEmail, ...address } = v;
         const r = await api("/api/orders", "POST", {
@@ -104,9 +121,15 @@ export default function Checkout() {
           items: items.map((i) => ({ variantId: i.variantId, qty: i.qty })),
         });
         pending.current = { sig, id: r.orderId, token: r.accessToken };
+        try { sessionStorage.setItem("pendingOrder", JSON.stringify(pending.current)); } catch {}
       }
       const { id: orderId, token } = pending.current!;
+      const clearPending = () => {
+        pending.current = null;
+        try { sessionStorage.removeItem("pendingOrder"); } catch {}
+      };
       const finish = () => {
+        clearPending();
         clear();
         router.push(loggedIn ? `/orders/${orderId}` : `/track/${token}`);
       };
@@ -117,7 +140,10 @@ export default function Checkout() {
       // cleared on the return page once the payment is confirmed.
       if (gateway === "phonepe") {
         const pp = await api("/api/payment/phonepe/create", "POST", { orderId, accessToken: token });
+        if (typeof pp.redirectUrl !== "string" || !/^https:\/\//i.test(pp.redirectUrl))
+          throw new Error("Received an invalid payment link from PhonePe.");
         window.location.href = pp.redirectUrl;
+        await new Promise(() => {}); // keep button loading while browser navigates away
         return;
       }
 
@@ -139,7 +165,9 @@ export default function Checkout() {
           },
           modal: { ondismiss: () => reject(new Error("Payment cancelled. You can try again.")) },
         });
-        checkout.on("payment.failed", () => reject(new Error("Payment failed. Please try again.")));
+        checkout.on("payment.failed", () => {
+          // Razorpay keeps the modal open for retries; only reject when the user dismisses it.
+        });
         checkout.open();
       });
     }, "");
@@ -170,6 +198,7 @@ export default function Checkout() {
           )}
           <p className={`${row} mt-1 border-t border-[var(--line)] pt-2 font-semibold text-base`}><span>Total</span><span>{inr(grand)}</span></p>
         </div>
+        {quoteErr && <FormMessage msg={quoteErr} status="error" />}
       </div>
 
       <div className="space-y-1">
@@ -178,7 +207,12 @@ export default function Checkout() {
           <input id="coupon-code" className="input flex-1 text-sm uppercase"
             value={codeInput} onChange={(e) => setCodeInput(e.target.value)} />
           <button type="button" className="btn btn-outline btn-sm"
-            onClick={() => { setCouponMsg(""); setCouponStatus(""); setCoupon(codeInput.trim().toUpperCase()); }}>Apply</button>
+            onClick={() => {
+              setCouponMsg("");
+              setCouponStatus("");
+              setCoupon(codeInput.trim().toUpperCase());
+              setCouponTick((n) => n + 1);
+            }}>Apply</button>
           {coupon && (
             <button type="button" className="btn btn-link btn-sm"
               onClick={() => { setCoupon(""); setCodeInput(""); setCouponMsg(""); setCouponStatus(""); }}>Remove</button>
@@ -202,7 +236,15 @@ export default function Checkout() {
           {loggedIn && saved.length > 0 && (
             <label className="block text-sm">Saved address
               <select className="input mt-1" defaultValue={(saved.find((a) => a.isDefault) ?? saved[0]).id}
-                onChange={(e) => { const a = saved.find((x) => x.id === e.target.value); if (a) fill(a); }}>
+                onChange={(e) => {
+                  const id = e.target.value;
+                  if (!id) {
+                    setValues((p) => ({ ...p, shippingName: "", shippingPhone: "", shippingPincode: "", shippingState: "", shippingAddress: "" }));
+                    return;
+                  }
+                  const a = saved.find((x) => x.id === id);
+                  if (a) fill(a);
+                }}>
                 {saved.map((a) => <option key={a.id} value={a.id}>{a.label || a.name}: {a.address.slice(0, 40)}</option>)}
                 <option value="">Use a different address</option>
               </select>
@@ -224,11 +266,11 @@ export default function Checkout() {
         {quote?.codEnabled && (
           <Section title="Payment method">
             <label className={`flex items-center gap-2.5 rounded-[var(--radius-sm)] border p-3 text-sm cursor-pointer transition ${method === "online" ? "border-[var(--accent)] bg-[color-mix(in_oklab,var(--accent)_8%,transparent)]" : "border-[var(--line-strong)] hover:border-[var(--muted)]"}`}>
-              <input type="radio" checked={method === "online"} onChange={() => setChoice("online")} />
+              <input type="radio" name="paymentMethod" checked={method === "online"} onChange={() => setChoice("online")} />
               Pay online (UPI, cards, netbanking)
             </label>
             <label className={`flex items-center gap-2.5 rounded-[var(--radius-sm)] border p-3 text-sm transition ${!quote.codAvailable ? "opacity-50 cursor-not-allowed border-[var(--line-strong)]" : method === "cod" ? "border-[var(--accent)] bg-[color-mix(in_oklab,var(--accent)_8%,transparent)] cursor-pointer" : "border-[var(--line-strong)] hover:border-[var(--muted)] cursor-pointer"}`}>
-              <input type="radio" disabled={!quote.codAvailable} checked={method === "cod"} onChange={() => setChoice("cod")} />
+              <input type="radio" name="paymentMethod" disabled={!quote.codAvailable} checked={method === "cod"} onChange={() => setChoice("cod")} />
               Cash on Delivery{quote.codCharge > 0 && ` (+${inr(quote.codCharge)} fee)`}
             </label>
             {!quote.codAvailable && (
@@ -246,18 +288,18 @@ export default function Checkout() {
         {method === "online" && (
           <Section title="Pay with">
             <label className={`flex items-center gap-2.5 rounded-[var(--radius-sm)] border p-3 text-sm cursor-pointer transition ${gateway === "razorpay" ? "border-[var(--accent)] bg-[color-mix(in_oklab,var(--accent)_8%,transparent)]" : "border-[var(--line-strong)] hover:border-[var(--muted)]"}`}>
-              <input type="radio" checked={gateway === "razorpay"} onChange={() => setGateway("razorpay")} />
+              <input type="radio" name="gateway" checked={gateway === "razorpay"} onChange={() => setGateway("razorpay")} />
               Razorpay (UPI, cards, netbanking)
             </label>
             <label className={`flex items-center gap-2.5 rounded-[var(--radius-sm)] border p-3 text-sm cursor-pointer transition ${gateway === "phonepe" ? "border-[var(--accent)] bg-[color-mix(in_oklab,var(--accent)_8%,transparent)]" : "border-[var(--line-strong)] hover:border-[var(--muted)]"}`}>
-              <input type="radio" checked={gateway === "phonepe"} onChange={() => setGateway("phonepe")} />
+              <input type="radio" name="gateway" checked={gateway === "phonepe"} onChange={() => setGateway("phonepe")} />
               PhonePe (UPI, cards, wallet)
             </label>
           </Section>
         )}
 
         <FormMessage msg={msg} status={actionStatus} />
-        <SubmitButton loading={loading || !quote || blocked}>
+        <SubmitButton loading={loading} disabled={!quote || blocked}>
           {method === "cod" ? `Place order (pay ${inr(grand)} on delivery)` : `Pay ${inr(grand)}`}
         </SubmitButton>
       </form>

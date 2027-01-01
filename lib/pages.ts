@@ -99,7 +99,7 @@ Email ${e} within [48 hours] of delivery with photos and we will make it right.`
 
 // The page and its metadata can ask for a missing page at the same moment, so creating it must never fail.
 export const getPage = cache(async (slug: string) => {
-  if (!(slug in PAGE_TITLES)) return null;
+  if (!Object.hasOwn(PAGE_TITLES, slug)) return null;
   const existing = await prisma.page.findUnique({ where: { slug } });
   if (existing) return existing;
   try {

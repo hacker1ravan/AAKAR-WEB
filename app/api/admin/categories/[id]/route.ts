@@ -17,23 +17,26 @@ export const PUT = adminRoute(async (_, { params, body }) => {
 }, categorySchema);
 
 export const DELETE = adminRoute(async (req, { params }) => {
-  const cat = await prisma.category.findUnique({ where: { id: params.id } });
-  if (!cat) return fail("Not found", 404);
-
-  const n = await prisma.product.count({ where: { category: cat.name } });
-  if (!n) {
-    await prisma.category.delete({ where: { id: cat.id } });
-    return ok();
-  }
-
   const moveTo = new URL(req.url).searchParams.get("moveTo");
-  if (!moveTo) return fail(`${n} product(s) use this category. Choose a category to move them to.`, 409);
-  const target = await prisma.category.findUnique({ where: { name: moveTo } });
-  if (!target || target.id === cat.id) return fail("Choose a different, existing category");
+  const res = await prisma.$transaction(async (tx) => {
+    const cat = await tx.category.findUnique({ where: { id: params.id } });
+    if (!cat) return { status: 404 as const, error: "Not found" };
 
-  await prisma.$transaction([
-    prisma.product.updateMany({ where: { category: cat.name }, data: { category: target.name } }),
-    prisma.category.delete({ where: { id: cat.id } }),
-  ]);
+    const n = await tx.product.count({ where: { category: cat.name } });
+    if (!n) {
+      await tx.category.delete({ where: { id: cat.id } });
+      return { status: 200 as const };
+    }
+
+    if (!moveTo) return { status: 409 as const, error: `${n} product(s) use this category. Choose a category to move them to.` };
+    const target = await tx.category.findUnique({ where: { name: moveTo } });
+    if (!target || target.id === cat.id) return { status: 400 as const, error: "Choose a different, existing category" };
+
+    await tx.product.updateMany({ where: { category: cat.name }, data: { category: target.name } });
+    await tx.category.delete({ where: { id: cat.id } });
+    return { status: 200 as const };
+  });
+
+  if (res.status !== 200) return fail(res.error, res.status);
   return ok();
 });

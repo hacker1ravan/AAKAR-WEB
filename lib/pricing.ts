@@ -64,6 +64,10 @@ export async function priceCart(
 ) {
   const qtyById = new Map<string, number>();
   for (const i of items) qtyById.set(i.variantId, (qtyById.get(i.variantId) ?? 0) + i.qty);
+  for (const q of qtyById.values()) {
+    if (!Number.isInteger(q) || q < 1 || q > 10)
+      throw new UserError("You can order at most 10 of each item at a time.");
+  }
 
   const variants = await db.variant.findMany({
     where: { id: { in: [...qtyById.keys()] } },
@@ -76,6 +80,8 @@ export async function priceCart(
 
   const lines = variants.map((variant) => ({ variant, qty: qtyById.get(variant.id)! }));
   const subtotal = lines.reduce((n, l) => n + l.variant.product.price * l.qty, 0);
+  if (!Number.isSafeInteger(subtotal) || subtotal > 2_000_000_000)
+    throw new UserError("Order total exceeds the maximum supported amount.");
 
   const cats = await db.category.findMany({
     where: { name: { in: [...new Set(variants.map((v) => v.product.category))] } },

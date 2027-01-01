@@ -29,6 +29,12 @@ export async function POST(req: Request) {
   if (given.length !== expected.length || !crypto.timingSafeEqual(given, expected))
     return NextResponse.json({ error: "Invalid signature" }, { status: 400 });
 
-  await markOrderPaid(razorpay_order_id, razorpay_payment_id);
-  return NextResponse.json({ success: true });
+  const outcome = await markOrderPaid(razorpay_order_id, razorpay_payment_id);
+  if (outcome === "paid" || outcome === "already_paid") {
+    return NextResponse.json({ success: true, status: "paid" });
+  }
+  if (outcome === "cancelled_refund_needed") {
+    return NextResponse.json({ error: "This order was cancelled before payment arrived. Our team will refund you." }, { status: 409 });
+  }
+  return NextResponse.json({ error: "Could not confirm this payment automatically. Please contact support." }, { status: 409 });
 }

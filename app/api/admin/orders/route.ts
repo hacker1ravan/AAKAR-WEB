@@ -20,7 +20,7 @@ export const GET = adminRoute(async (req) => {
     ...(term
       ? {
           OR: [
-            { id: { endsWith: term.toLowerCase() } }, // the short order number shown to customers
+            { id: { endsWith: term.replace(/^#/, "").toLowerCase() } }, // the short order number shown to customers
             { shippingName: { contains: term, mode: "insensitive" } },
             { shippingPhone: { contains: term } },
             { trackingNumber: { contains: term, mode: "insensitive" } },

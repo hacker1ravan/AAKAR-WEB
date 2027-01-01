@@ -1,14 +1,28 @@
 import { z } from "zod";
 import { isStateCode } from "./gst";
 
+const httpUrl = z
+  .string()
+  .trim()
+  .max(500)
+  .url()
+  .refine((v) => /^https?:\/\//i.test(v), "URL must start with http:// or https://");
+const isValidDateOnly = (v: string) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
+  const d = new Date(`${v}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v;
+};
+const dateOnly = z.string().refine(isValidDateOnly, "Enter a valid date (YYYY-MM-DD)");
+const MAX_INT4 = 2_000_000_000;
+
 export const productSchema = z
   .object({
     name: z.string().trim().min(1).max(120),
-    description: z.string().trim().min(1),
-    price: z.number().int().positive(), // paise
-    comparePrice: z.number().int().min(0), // MRP in paise, 0 = no sale
-    category: z.string().trim().min(1),
-    images: z.array(z.string().url()).min(1),
+    description: z.string().trim().min(1).max(5000),
+    price: z.number().int().positive().max(MAX_INT4), // paise
+    comparePrice: z.number().int().min(0).max(MAX_INT4), // MRP in paise, 0 = no sale
+    category: z.string().trim().min(1).max(40),
+    images: z.array(httpUrl).min(1).max(20),
     codAvailable: z.boolean(),
     active: z.boolean(),
     gstRate: z.number().int().min(0).max(40),
@@ -17,22 +31,35 @@ export const productSchema = z
       .array(
         z.object({
           id: z.string().optional(),
-          size: z.string().trim().min(1),
-          color: z.string().trim().min(1),
-          stock: z.number().int().min(0),
+          size: z.string().trim().min(1).max(40),
+          color: z.string().trim().min(1).max(40),
+          stock: z.number().int().min(0).max(100_000),
         })
       )
-      .min(1),
+      .min(1)
+      .max(100),
   })
   .refine((d) => d.comparePrice === 0 || d.comparePrice > d.price, {
     path: ["comparePrice"],
     message: "MRP must be higher than the selling price",
-  });
+  })
+  .refine(
+    (d) => {
+      const seen = new Set<string>();
+      for (const v of d.variants) {
+        const k = `${v.size.toLowerCase()}\0${v.color.toLowerCase()}`;
+        if (seen.has(k)) return false;
+        seen.add(k);
+      }
+      return true;
+    },
+    { path: ["variants"], message: "Each size and color combination must be unique" }
+  );
 
 export const categorySchema = z.object({
   name: z.string().trim().min(1).max(40),
-  imageUrl: z.union([z.string().url(), z.literal("")]),
-  position: z.number().int().min(0),
+  imageUrl: z.union([httpUrl, z.literal("")]),
+  position: z.number().int().min(0).max(100_000),
   active: z.boolean(),
   codAvailable: z.boolean(),
   sizeChart: z.string().max(3000),
@@ -42,12 +69,12 @@ export const couponSchema = z
   .object({
     code: z.string().trim().regex(/^[A-Za-z0-9]{3,20}$/, "letters and numbers only"),
     type: z.enum(["percent", "fixed"]),
-    value: z.number().int().positive(),
-    minOrder: z.number().int().min(0),
-    maxDiscount: z.number().int().min(0),
-    usageLimit: z.number().int().min(0),
-    perUserLimit: z.number().int().min(0),
-    expiresAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(),
+    value: z.number().int().positive().max(MAX_INT4),
+    minOrder: z.number().int().min(0).max(MAX_INT4),
+    maxDiscount: z.number().int().min(0).max(MAX_INT4),
+    usageLimit: z.number().int().min(0).max(MAX_INT4),
+    perUserLimit: z.number().int().min(0).max(MAX_INT4),
+    expiresAt: dateOnly.nullable(),
     active: z.boolean(),
   })
   .refine((d) => d.type !== "percent" || d.value <= 100, { path: ["value"], message: "max 100" });
@@ -58,8 +85,7 @@ export const couponData = (b: z.infer<typeof couponSchema>) => ({
   expiresAt: b.expiresAt ? new Date(`${b.expiresAt}T23:59:59+05:30`) : null,
 });
 
-const dateOnly = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
-// must start with / (not //) or https://, so javascript: links are impossible
+// must start with / (not //) or http(s)://, so javascript: links are impossible
 const link = z
   .string()
   .trim()
@@ -68,12 +94,12 @@ const link = z
 
 export const bannerSchema = z
   .object({
-    imageUrl: z.string().url(),
+    imageUrl: httpUrl,
     title: z.string().trim().max(80),
     subtitle: z.string().trim().max(160),
     buttonText: z.string().trim().max(30),
     linkUrl: link,
-    position: z.number().int().min(0),
+    position: z.number().int().min(0).max(100_000),
     active: z.boolean(),
     startsAt: dateOnly.nullable(),
     endsAt: dateOnly.nullable(),

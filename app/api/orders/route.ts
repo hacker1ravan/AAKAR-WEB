@@ -3,20 +3,19 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/requireUser";
 import { priceCart, UserError } from "@/lib/pricing";
-import { setOrderStatus } from "@/lib/orders";
 import { alertLowStock } from "@/lib/stock";
 import { sendMail } from "@/lib/mailer";
 import { getSettings } from "@/lib/settings";
 import { rateLimit, clientIp } from "@/lib/rateLimit";
 import { reportError } from "@/lib/monitor";
-import { expireStaleOrders } from "@/lib/expiry";
+import { maybeExpireStaleOrders } from "@/lib/expiry";
 import { isStateCode } from "@/lib/gst";
 import { newToken } from "@/lib/token";
 import { inr } from "@/lib/format";
 import { ok, fail } from "@/lib/api";
 
 const schema = z.object({
-  items: z.array(z.object({ variantId: z.string().min(1), qty: z.number().int().min(1).max(10) })).min(1),
+  items: z.array(z.object({ variantId: z.string().min(1), qty: z.number().int().min(1).max(10) })).min(1).max(50),
   couponCode: z.string().max(20).optional(),
   paymentMethod: z.enum(["online", "cod"]),
   shippingName: z.string().trim().min(1).max(80),
@@ -41,6 +40,8 @@ export async function POST(req: Request) {
   // Who is buying: a logged-in customer, or a guest identified by email
   let userId: string;
   if (session) {
+    if (!(await rateLimit(`order-u:${session.id}`, 20, 600)))
+      return fail("Too many orders in a short time. Try again later.", 429);
     userId = session.id;
   } else {
     if (!guestEmail) return fail("Enter your email address so we can send your order updates");
@@ -62,13 +63,18 @@ export async function POST(req: Request) {
     userId = guest.id;
   }
 
-  // release stock held by unpaid orders first, so it is available to this buyer
-  await expireStaleOrders().catch(() => {});
+  // release stock held by unpaid orders (throttled so concurrent checkouts don't pile up)
+  await maybeExpireStaleOrders().catch(() => {});
 
   const crossed: string[] = [];
   try {
     const order = await prisma.$transaction(
       async (tx) => {
+        if (couponCode?.trim()) {
+          const lockKey = `${userId}:${couponCode.trim().toUpperCase()}`;
+          await tx.$executeRaw`SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtext(${lockKey}))) AS _lock`;
+        }
+
         const cart = await priceCart(items, couponCode, userId, tx, {
           method: paymentMethod,
           pincode: address.shippingPincode,
@@ -89,30 +95,39 @@ export async function POST(req: Request) {
             data: { stock: { decrement: qty } },
           });
           if (r.count === 0) throw new UserError(`${v.product.name} (${v.size}) is out of stock`);
+          const after = await tx.variant.findUnique({ where: { id: v.id }, select: { stock: true } });
           const t = cart.s.lowStockThreshold;
-          if (v.stock > t && v.stock - qty <= t) crossed.push(v.id);
+          if (after && after.stock + qty > t && after.stock <= t) crossed.push(v.id);
         }
 
-        if (cart.coupon) {
-          const c = cart.coupon;
+        const usedCoupon = cart.coupon && cart.discount > 0 ? cart.coupon : null;
+        if (usedCoupon) {
+          const now = new Date();
           const claim = await tx.coupon.updateMany({
-            where: { id: c.id, ...(c.usageLimit > 0 ? { usedCount: { lt: c.usageLimit } } : {}) },
+            where: {
+              id: usedCoupon.id,
+              active: true,
+              OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+              ...(usedCoupon.usageLimit > 0 ? { usedCount: { lt: usedCoupon.usageLimit } } : {}),
+            },
             data: { usedCount: { increment: 1 } },
           });
-          if (claim.count === 0) throw new UserError("This coupon is fully used");
+          if (claim.count === 0) throw new UserError("This coupon is no longer available");
         }
 
+        const isCod = paymentMethod === "cod";
         return tx.order.create({
           data: {
             userId,
             accessToken: newToken(24),
+            status: isCod ? "processing" : "pending",
             ...address,
             paymentMethod,
             subtotal: cart.subtotal,
             shipping: cart.shipping,
             discount: cart.discount,
             codFee: cart.codFee,
-            couponCode: cart.coupon?.code ?? "",
+            couponCode: usedCoupon?.code ?? "",
             total: cart.total,
             items: {
               create: cart.lines.map(({ variant: v, qty }) => ({
@@ -128,20 +143,40 @@ export async function POST(req: Request) {
                 hsnCode: v.product.hsnCode,
               })),
             },
-            events: { create: { status: "pending", note: "Order placed" } },
+            events: {
+              create: isCod
+                ? [
+                    { status: "pending", note: "Order placed" },
+                    { status: "processing", note: "Order confirmed (Cash on Delivery)" },
+                  ]
+                : [{ status: "pending", note: "Order placed" }],
+            },
           },
+          include: { user: { select: { name: true, email: true, role: true } } },
         });
       },
       { maxWait: 10000, timeout: 20000 }
     );
 
     if (paymentMethod === "cod") {
-      await setOrderStatus(order.id, "processing", { note: "Order confirmed (Cash on Delivery)" });
       const s = await getSettings();
       await sendMail(s.contactEmail, `New COD order #${order.id.slice(-8).toUpperCase()}`, [
         `Collect ${inr(order.total)} on delivery.`,
         "Open the admin panel to process it.",
       ]);
+      const link = order.user.role === "guest" ? `${s.siteUrl}/track/${order.accessToken}` : `${s.siteUrl}/orders/${order.id}`;
+      await sendMail(
+        order.user.email,
+        `${s.siteName}: We're preparing your order`,
+        [
+          `Hi ${order.user.name ?? "there"},`,
+          "We are packing your order.",
+          "Note: Order confirmed (Cash on Delivery)",
+          `Order: #${order.id.slice(-8).toUpperCase()}`,
+          `Total to pay on delivery: ${inr(order.total)}`,
+        ],
+        { text: "View your order", url: link }
+      );
     }
 
     // Remember the address for next time (logged-in customers only)

@@ -23,7 +23,21 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let stored: CartItem[] = [];
-    try { stored = JSON.parse(localStorage.getItem("cart") || "[]"); } catch {}
+    try {
+      const parsed = JSON.parse(localStorage.getItem("cart") || "[]");
+      if (Array.isArray(parsed)) {
+        stored = parsed.filter(
+          (i): i is CartItem =>
+            !!i &&
+            typeof i === "object" &&
+            typeof i.variantId === "string" &&
+            Number.isFinite(i.qty) &&
+            i.qty > 0 &&
+            Number.isFinite(i.price) &&
+            Number.isFinite(i.max)
+        );
+      }
+    } catch {}
     setItems(stored);
     setReady(true);
     if (!stored.length) return;

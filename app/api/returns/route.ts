@@ -8,7 +8,7 @@ import { ok, fail } from "@/lib/api";
 
 const schema = z.object({
   orderId: z.string().min(1),
-  reason: z.string().min(1),
+  reason: z.string().trim().min(1).max(200),
   details: z.string().max(500),
 });
 

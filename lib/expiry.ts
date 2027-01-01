@@ -8,6 +8,7 @@ export async function expireStaleOrders() {
   const old = await prisma.order.findMany({
     where: { status: "pending", paymentMethod: "online", createdAt: { lt: new Date(Date.now() - HOLD_MINUTES * 60_000) } },
     select: { id: true },
+    orderBy: { createdAt: "asc" },
     take: 100,
   });
   for (const o of old) {

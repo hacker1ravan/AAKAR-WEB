@@ -35,9 +35,20 @@ export default function OrderActions({
           },
           modal: { ondismiss: () => reject(new Error("Payment cancelled. You can try again.")) },
         });
-        checkout.on("payment.failed", () => reject(new Error("Payment failed. Please try again.")));
+        checkout.on("payment.failed", () => {
+          // Razorpay keeps the modal open for retries; only reject when dismissed.
+        });
         checkout.open();
       });
+    }, "");
+
+  const payPhonePe = () =>
+    run(async () => {
+      const pp = await api("/api/payment/phonepe/create", "POST", { orderId, accessToken });
+      if (typeof pp.redirectUrl !== "string" || !/^https:\/\//i.test(pp.redirectUrl))
+        throw new Error("Received an invalid payment link from PhonePe.");
+      window.location.href = pp.redirectUrl;
+      await new Promise(() => {});
     }, "");
 
   const cancel = () => {
@@ -56,9 +67,14 @@ export default function OrderActions({
       )}
       <div className="flex gap-3 flex-wrap">
         {canPay && (
-          <button disabled={loading} onClick={pay} className="btn btn-dark disabled:opacity-50">
-            {loading ? "Please wait..." : `Pay now ${amountLabel}`}
-          </button>
+          <>
+            <button disabled={loading} onClick={pay} className="btn btn-dark disabled:opacity-50">
+              {loading ? "Please wait..." : `Pay now (Razorpay) ${amountLabel}`}
+            </button>
+            <button disabled={loading} onClick={payPhonePe} className="btn btn-outline disabled:opacity-50">
+              Pay with PhonePe
+            </button>
+          </>
         )}
         <button disabled={loading} onClick={cancel} className="btn btn-outline">Cancel order</button>
       </div>

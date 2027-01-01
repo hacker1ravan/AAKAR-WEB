@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 export function useForm<T extends Record<string, any>>(initial: T) {
   const [values, setValues] = useState<T>(initial);
@@ -14,7 +14,10 @@ export function useAction() {
   const [loading, setLoading] = useState(false);
   const [msg, setMsg] = useState("");
   const [status, setStatus] = useState<"" | "ok" | "error">("");
+  const inFlight = useRef(false);
   async function run(fn: () => Promise<any>, success = "Saved!") {
+    if (inFlight.current) return;
+    inFlight.current = true;
     setLoading(true);
     setMsg("");
     setStatus("");
@@ -22,11 +25,13 @@ export function useAction() {
       await fn();
       setMsg(success);
       setStatus("ok");
-    } catch (e: any) {
-      setMsg(e.message);
+    } catch (e: unknown) {
+      setMsg(e instanceof Error ? e.message : String(e || "Request failed"));
       setStatus("error");
+    } finally {
+      inFlight.current = false;
+      setLoading(false);
     }
-    setLoading(false);
   }
   return { run, loading, msg, status };
 }

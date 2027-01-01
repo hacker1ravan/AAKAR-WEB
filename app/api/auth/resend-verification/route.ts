@@ -13,14 +13,16 @@ export async function POST(req: Request) {
   if (!(await rateLimit(`resend:${email}`, 1, 60))) return ok();
 
   const user = await prisma.user.findUnique({ where: { email } });
-  if (user?.role === "customer" && !user.emailVerified) {
-    await issueVerification(user);
-  } else if (user?.role === "guest") {
+  if ((user?.role === "customer" && !user.emailVerified) || user?.role === "guest") {
     const rec = await prisma.emailVerification.findFirst({
       where: { userId: user.id, pendingPassword: { not: null } },
       orderBy: { createdAt: "desc" },
     });
-    if (rec?.pendingPassword) await issueVerification(user, { name: rec.pendingName ?? "", password: rec.pendingPassword });
+    if (rec?.pendingPassword) {
+      await issueVerification(user, { name: rec.pendingName ?? user.name ?? "", password: rec.pendingPassword });
+    } else if (user.role === "customer") {
+      await issueVerification(user);
+    }
   }
   return ok();
 }

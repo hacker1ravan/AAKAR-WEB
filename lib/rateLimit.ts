@@ -2,23 +2,33 @@ import { prisma } from "./prisma";
 
 export function clientIp(req?: { headers?: any }) {
   const h = req?.headers;
-  const v = typeof h?.get === "function" ? h.get("x-forwarded-for") : h?.["x-forwarded-for"];
-  return String(v ?? "unknown").split(",")[0].trim();
+  const get = (name: string) => (typeof h?.get === "function" ? h.get(name) : h?.[name]);
+  const vercelIp = get("x-vercel-forwarded-for");
+  if (vercelIp) return String(vercelIp).split(",")[0].trim();
+  const realIp = get("x-real-ip");
+  if (realIp) return String(realIp).trim();
+  const xff = String(get("x-forwarded-for") ?? "unknown");
+  const parts = xff.split(",").map((s) => s.trim()).filter(Boolean);
+  return parts[parts.length - 1] || "unknown";
 }
 
 // returns true if the request is allowed
 export async function rateLimit(key: string, max: number, windowSec: number) {
   try {
     const now = new Date();
-    await prisma.rateLimit.deleteMany({ where: { key, resetAt: { lt: now } } });
-    const row = await prisma.rateLimit.upsert({
-      where: { key },
-      update: { count: { increment: 1 } },
-      create: { key, count: 1, resetAt: new Date(now.getTime() + windowSec * 1000) },
-    });
-    return row.count <= max;
+    const nextReset = new Date(now.getTime() + windowSec * 1000);
+    const rows = await prisma.$queryRaw<{ count: number }[]>`
+      INSERT INTO "RateLimit" ("key", "count", "resetAt")
+      VALUES (${key}, 1, ${nextReset})
+      ON CONFLICT ("key") DO UPDATE SET
+        "count" = CASE WHEN "RateLimit"."resetAt" < ${now} THEN 1 ELSE "RateLimit"."count" + 1 END,
+        "resetAt" = CASE WHEN "RateLimit"."resetAt" < ${now} THEN ${nextReset} ELSE "RateLimit"."resetAt" END
+      RETURNING "count"
+    `;
+    return (rows[0]?.count ?? 1) <= max;
   } catch (e) {
     console.error("rateLimit", e);
-    return true; // never block customers because of a database hiccup
+    if (key.startsWith("login:") || key.startsWith("2fa:")) return false;
+    return true; // avoid blocking storefront browsing on a transient DB hiccup
   }
 }

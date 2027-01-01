@@ -7,8 +7,10 @@ import bcrypt from "bcryptjs";
 const prisma = new PrismaClient();
 
 async function main() {
-  const email = (process.env.ADMIN_EMAIL ?? "admin@yourstore.com").toLowerCase();
-  const password = process.env.ADMIN_PASSWORD ?? "ChangeThisPassword123";
+  const email = (process.env.ADMIN_EMAIL ?? "admin@yourstore.com").trim().toLowerCase();
+  const password = process.env.ADMIN_PASSWORD ?? (process.env.NODE_ENV === "production" ? "" : "ChangeThisPassword123");
+  if (!password || (process.env.NODE_ENV === "production" && password.length < 12))
+    throw new Error("Set ADMIN_PASSWORD (12+ characters) when seeding in production");
 
   await prisma.user.upsert({
     where: { email },

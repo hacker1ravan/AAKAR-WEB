@@ -6,7 +6,8 @@ const money = (p: number) =>
   "Rs. " + (p / 100).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 // The built-in PDF fonts only cover Latin letters, so anything else is shown as "?" (the web invoice shows it fully).
-const safe = (s: string) => s.replace(/[^\x20-\x7E\u00A0-\u00FF]/g, "?");
+const safeLine = (s: string) => s.replace(/[\r\n\t]+/g, " ").replace(/[^\x20-\x7E\u00A0-\u00FF]/g, "?");
+const safe = (s: string) => s.replace(/\r\n?/g, "\n").replace(/[^\n\x20-\x7E\u00A0-\u00FF]/g, "?");
 
 type Col = { title: string; w: number; right?: boolean; get: (r: any) => string };
 
@@ -81,7 +82,7 @@ export function invoicePdf(d: InvoiceData): Promise<Buffer> {
       doc.font(bold ? "Helvetica-Bold" : "Helvetica").fontSize(8);
       let x = L;
       for (const c of cols) {
-        doc.text(safe(r ? c.get(r) : c.title), x + 2, y, { width: c.w - 4, align: c.right ? "right" : "left", lineBreak: false, ellipsis: true });
+        doc.text(safeLine(r ? c.get(r) : c.title), x + 2, y, { width: c.w - 4, align: c.right ? "right" : "left", lineBreak: false, ellipsis: true });
         x += c.w;
       }
       y += 16;
@@ -95,12 +96,12 @@ export function invoicePdf(d: InvoiceData): Promise<Buffer> {
     const total = (label: string, value: string, bold = false) => {
       if (y > 780) { doc.addPage(); y = 40; }
       doc.font(bold ? "Helvetica-Bold" : "Helvetica").fontSize(bold ? 11 : 9);
-      doc.text(safe(label), 320, y, { width: 130, lineBreak: false });
+      doc.text(safeLine(label), 320, y, { width: 130, lineBreak: false });
       doc.text(value, 450, y, { width: 105, align: "right", lineBreak: false });
       y += bold ? 18 : 14;
     };
     total("Items subtotal", money(order.subtotal));
-    if (order.discount > 0) total(`Discount (${order.couponCode})`, "-" + money(order.discount));
+    if (order.discount > 0) total(order.couponCode ? `Discount (${order.couponCode})` : "Discount", "-" + money(order.discount));
     if (order.shipping > 0) total("Shipping", money(order.shipping));
     if (order.codFee > 0) total("Cash on Delivery fee", money(order.codFee));
     if (gst)
@@ -113,6 +114,7 @@ export function invoicePdf(d: InvoiceData): Promise<Buffer> {
     total("Total", money(order.total), true);
 
     y += 10;
+    if (y > 780) { doc.addPage(); y = 40; }
     doc.font("Helvetica").fontSize(8).text(`${gst ? "All prices include GST. " : ""}This is a computer generated invoice.`, L, y, { width: W });
     doc.end();
   });

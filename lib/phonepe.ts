@@ -8,7 +8,9 @@ export function phonepe() {
   if (!client) {
     const clientId = process.env.PHONEPE_CLIENT_ID;
     const clientSecret = process.env.PHONEPE_CLIENT_SECRET;
-    const clientVersion = Number(process.env.PHONEPE_CLIENT_VERSION ?? "1");
+    const clientVersion = Number(process.env.PHONEPE_CLIENT_VERSION?.trim() || "1");
+    if (!Number.isInteger(clientVersion) || clientVersion <= 0)
+      throw new Error("PHONEPE_CLIENT_VERSION must be a positive integer");
     if (!clientId || !clientSecret)
       throw new Error(
         "PhonePe keys are missing. Add PHONEPE_CLIENT_ID and PHONEPE_CLIENT_SECRET to .env"

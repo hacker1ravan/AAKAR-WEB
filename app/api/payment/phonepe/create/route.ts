@@ -1,3 +1,5 @@
+import { getServerSession } from "next-auth";
+import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { phonepe } from "@/lib/phonepe";
 import { getSettings } from "@/lib/settings";
@@ -19,14 +21,28 @@ export async function POST(req: Request) {
   if (!order || !(await canAccessOrder(order, token))) return fail("Order not found", 404);
   if (order.status !== "pending") return fail("This order is already processed", 409);
   if (order.paymentMethod === "cod") return fail("This is a Cash on Delivery order", 400);
+  if (order.razorpayOrderId)
+    return fail("Payment was already started with Razorpay. Please complete it with Razorpay or place a new order.", 409);
 
+  const session = await getServerSession(authOptions);
   const s = await getSettings();
-  // The order's own id is unique and maps 1:1 to the order, so we use it as the PhonePe
-  // merchant order id. Retrying payment for the same order reuses it.
+  // Persist the merchantOrderId BEFORE calling PhonePe so webhooks are never orphaned if DB write fails after pay().
   const merchantOrderId = order.phonepeMerchantOrderId ?? order.id;
+  if (!order.phonepeMerchantOrderId) {
+    const claimed = await prisma.order.updateMany({
+      where: { id: order.id, status: "pending", phonepeMerchantOrderId: null },
+      data: { phonepeMerchantOrderId: merchantOrderId },
+    });
+    if (claimed.count === 0) {
+      const latest = await prisma.order.findUnique({ where: { id: order.id } });
+      if (!latest || latest.status !== "pending") return fail("This order is already processed", 409);
+    }
+  }
+
+  // Only include the private token in the redirect URL for guest checkouts.
   const redirectUrl =
     `${s.siteUrl}/checkout/phonepe-return?order=${order.id}` +
-    (token ? `&token=${encodeURIComponent(token)}` : "");
+    (!session && token ? `&token=${encodeURIComponent(token)}` : "");
 
   try {
     const request = StandardCheckoutPayRequest.builder()
@@ -35,11 +51,6 @@ export async function POST(req: Request) {
       .redirectUrl(redirectUrl)
       .build();
     const res = await phonepe().pay(request);
-    if (!order.phonepeMerchantOrderId)
-      await prisma.order.update({
-        where: { id: order.id },
-        data: { phonepeMerchantOrderId: merchantOrderId },
-      });
     return ok({ redirectUrl: res.redirectUrl });
   } catch (e) {
     await reportError(e, "PhonePe order creation");

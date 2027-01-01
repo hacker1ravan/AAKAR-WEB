@@ -17,7 +17,7 @@ export async function POST(req: Request) {
   if (!p.success) return fail("Enter a valid email");
 
   const user = await prisma.user.findUnique({ where: { email: p.data.email.toLowerCase() } });
-  if (user && user.role !== "guest") {
+  if (user && user.role !== "guest" && user.role !== "deleted") {
     const recent = await prisma.passwordReset.findFirst({
       where: { userId: user.id, createdAt: { gt: new Date(Date.now() - 60_000) } },
     });

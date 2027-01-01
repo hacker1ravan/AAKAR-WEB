@@ -1,7 +1,7 @@
 const cell = (v: unknown) => {
   if (typeof v === "number") return String(v);
   let s = v === null || v === undefined ? "" : String(v);
-  if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; // stops spreadsheet formula injection
+  if (/^\s*[=+\-@]|^[\t\r\n]/.test(s)) s = "'" + s; // stops spreadsheet formula injection
   return `"${s.replace(/"/g, '""')}"`;
 };
 

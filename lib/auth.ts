@@ -12,19 +12,25 @@ const ADMIN_SESSION_SECONDS = 12 * 3600; // admins must log in again after 12 ho
 // The second step of a two-factor login: an authenticator code, or a one-time backup code
 async function secondFactorOk(user: { id: string; totpSecret: string | null; totpLastStep: number; recoveryCodes: string[] }, code: string) {
   if (/^\d{6}$/.test(code) && user.totpSecret) {
-    const step = verifyTotp(decrypt(user.totpSecret), code, user.totpLastStep);
+    let secret: string;
+    try {
+      secret = decrypt(user.totpSecret);
+    } catch {
+      return false;
+    }
+    const step = verifyTotp(secret, code, user.totpLastStep);
     if (step === null) return false;
     // only the first request to use this code wins
     const claimed = await prisma.user.updateMany({ where: { id: user.id, totpLastStep: { lt: step } }, data: { totpLastStep: step } });
     return claimed.count === 1;
   }
   const hash = hashRecovery(code);
-  if (!user.recoveryCodes.includes(hash)) return false;
-  const used = await prisma.user.updateMany({
-    where: { id: user.id, recoveryCodes: { has: hash } },
-    data: { recoveryCodes: user.recoveryCodes.filter((h) => h !== hash) },
-  });
-  return used.count === 1;
+  const count = await prisma.$executeRaw`
+    UPDATE "User"
+    SET "recoveryCodes" = array_remove("recoveryCodes", ${hash})
+    WHERE id = ${user.id} AND ${hash} = ANY("recoveryCodes")
+  `;
+  return count === 1;
 }
 
 export const authOptions: NextAuthOptions = {
@@ -39,7 +45,7 @@ export const authOptions: NextAuthOptions = {
       },
       async authorize(creds, req) {
         if (!creds?.email || !creds?.password) return null;
-        const email = creds.email.toLowerCase();
+        const email = creds.email.trim().toLowerCase();
         const ip = clientIp(req as any);
         const key = `login:${ip}:${email}`;
         if (!(await rateLimit(key, 8, 900)))
@@ -89,9 +95,9 @@ export const authOptions: NextAuthOptions = {
       // switched-off two-factor login takes effect straight away instead of when the cookie expires.
       const u = await prisma.user.findUnique({
         where: { id: String(token.id) },
-        select: { role: true, sessionVersion: true, totpEnabled: true },
+        select: { role: true, sessionVersion: true, totpEnabled: true, emailVerified: true },
       });
-      if (!u || u.role === "deleted" || u.sessionVersion !== token.sv) return {};
+      if (!u || u.role === "deleted" || !u.emailVerified || u.sessionVersion !== token.sv) return {};
       if (u.role === "admin" && Date.now() / 1000 - Number(token.at ?? 0) > ADMIN_SESSION_SECONDS) return {};
       token.role = u.role;
       token.tf = u.totpEnabled;

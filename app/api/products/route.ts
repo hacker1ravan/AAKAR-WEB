@@ -11,13 +11,19 @@ export const GET = async (req: Request) => {
   if (!(await rateLimit(`products:${clientIp(req)}`, 120, 600)))
     return fail("Too many requests. Try again shortly.", 429);
   const sp = new URL(req.url).searchParams;
-  const limit = Math.min(200, Math.max(1, Number(sp.get("limit")) || 100));
-  const skip = Math.max(0, Number(sp.get("skip")) || 0);
+  const limit = Math.min(200, Math.max(1, Math.floor(Number(sp.get("limit"))) || 100));
+  const skip = Math.min(100_000, Math.max(0, Math.floor(Number(sp.get("skip"))) || 0));
+  const inactiveCats = (
+    await prisma.category.findMany({ where: { active: false }, select: { name: true } })
+  ).map((c) => c.name);
   return ok(
     await prisma.product.findMany({
-      where: { active: true },
+      where: {
+        active: true,
+        ...(inactiveCats.length ? { NOT: { category: { in: inactiveCats } } } : {}),
+      },
       include: { variants: true },
-      orderBy: { createdAt: "desc" },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       take: limit,
       skip,
     })
@@ -26,6 +32,8 @@ export const GET = async (req: Request) => {
 
 export const POST = adminRoute(async (_, { body }) => {
   const { variants, ...data } = body;
+  const cat = await prisma.category.findUnique({ where: { name: data.category }, select: { id: true } });
+  if (!cat) return fail("Category does not exist", 400);
   return ok(
     await prisma.product.create({
       data: { ...data, variants: { create: variants.map(({ id, ...v }) => v) } },

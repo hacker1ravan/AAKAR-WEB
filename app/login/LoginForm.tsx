@@ -23,8 +23,15 @@ export default function LoginForm({ next, verified }: { next: string; verified: 
     setError("");
     setInfo("");
     setNotVerified(false);
-    const res = await signIn("credentials", { email, password, code: needCode ? code : "", redirect: false });
-    setLoading(false);
+    let res;
+    try {
+      res = await signIn("credentials", { email, password, code: needCode ? code : "", redirect: false });
+    } catch {
+      setError("Could not reach the server. Please try again.");
+      return;
+    } finally {
+      setLoading(false);
+    }
     if (res?.error === "EMAIL_NOT_VERIFIED") {
       setNotVerified(true);
       return setError("Please confirm your email first. We sent you a link when you registered.");
@@ -71,12 +78,21 @@ export default function LoginForm({ next, verified }: { next: string; verified: 
             value={password} onChange={(e) => setPassword(e.target.value)} readOnly={needCode} required />
         </label>
         {needCode && (
-          <label className="block text-sm font-medium text-[var(--ink)]">
-            Two-factor code
-            <input className="input mt-1 tracking-widest" inputMode="text" autoComplete="one-time-code" autoFocus
-              placeholder="123456 or backup code"
-              value={code} onChange={(e) => setCode(e.target.value)} required />
-          </label>
+          <div className="space-y-2">
+            <label className="block text-sm font-medium text-[var(--ink)]">
+              Two-factor code
+              <input className="input mt-1 tracking-widest" inputMode="text" autoComplete="one-time-code" autoFocus
+                placeholder="123456 or backup code"
+                value={code} onChange={(e) => setCode(e.target.value)} required />
+            </label>
+            <button
+              type="button"
+              className="btn btn-link btn-sm"
+              onClick={() => { setNeedCode(false); setCode(""); setError(""); setInfo(""); }}
+            >
+              Use a different account
+            </button>
+          </div>
         )}
         <p className="text-sm"><Link href="/forgot-password" className="underline">Forgot password?</Link></p>
         <button disabled={loading} className="btn btn-dark btn-block">

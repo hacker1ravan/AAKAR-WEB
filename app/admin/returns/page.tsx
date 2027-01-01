@@ -25,11 +25,18 @@ export default function AdminReturns() {
 
   const act = (r: any, status: string) => {
     let adminNote = "";
-    if (status === "rejected") adminNote = prompt("Reason for rejection?") ?? "";
+    if (status === "rejected") {
+      const note = prompt("Reason for rejection?");
+      if (note === null) return;
+      adminNote = note;
+    }
     if (status === "refunded") {
+      const isPhonePe = r.order.paymentMethod !== "cod" && !r.order.razorpayPaymentId && !!r.order.phonepeTransactionId;
       const msgText = r.order.paymentMethod === "cod"
         ? `Cash on Delivery order: this only records the refund. Send ${inr(r.order.total)} to the customer yourself. Continue?`
-        : `Refund ${inr(r.order.total)} to the customer via Razorpay?`;
+        : isPhonePe
+          ? `PhonePe order: this only records the refund. Refund ${inr(r.order.total)} from the PhonePe dashboard first. Continue?`
+          : `Refund ${inr(r.order.total)} to the customer via Razorpay?`;
       if (!confirm(msgText)) return;
     }
     run(async () => {
