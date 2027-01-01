@@ -6,7 +6,13 @@ import { ButtonLink } from "@/components/ui/Button";
 
 type SP = Record<string, string | undefined>;
 const SIZES = ["XS", "S", "M", "L", "XL", "XXL"];
-const paise = (x?: string) => (x && !isNaN(Number(x)) ? Math.round(Number(x) * 100) : undefined);
+const paise = (x?: string) => {
+  const s = x?.trim();
+  if (!s) return undefined;
+  const n = Number(s);
+  if (!Number.isFinite(n) || n < 0) return undefined;
+  return Math.min(Math.round(n * 100), 2_000_000_000);
+};
 const box = "input";
 const PAGE_SIZE = 12;
 

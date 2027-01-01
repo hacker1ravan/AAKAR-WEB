@@ -13,16 +13,34 @@ export async function POST(req: Request) {
   if (!rec || rec.expiresAt < new Date())
     return fail("This link is invalid or has expired. Log in or register again to get a new one.");
 
-  await prisma.$transaction([
-    prisma.user.update({
-      where: { id: rec.userId },
-      data: {
-        emailVerified: new Date(),
-        // a guest who registered: the name and password they chose take effect now
-        ...(rec.pendingPassword ? { password: rec.pendingPassword, name: rec.pendingName ?? undefined, role: "customer" } : {}),
-      },
-    }),
-    prisma.emailVerification.deleteMany({ where: { userId: rec.userId } }),
-  ]);
+  const done = await prisma.$transaction(async (tx) => {
+    const claimed = await tx.emailVerification.deleteMany({
+      where: { id: rec.id, expiresAt: { gt: new Date() } },
+    });
+    if (claimed.count !== 1) return false;
+
+    if (rec.pendingPassword) {
+      await tx.user.updateMany({
+        where: { id: rec.userId, role: { in: ["guest", "customer"] }, emailVerified: null },
+        data: {
+          emailVerified: new Date(),
+          password: rec.pendingPassword,
+          ...(rec.pendingName ? { name: rec.pendingName } : {}),
+          role: "customer",
+          sessionVersion: { increment: 1 },
+        },
+      });
+    } else {
+      await tx.user.updateMany({
+        where: { id: rec.userId, role: { not: "deleted" }, emailVerified: null },
+        data: { emailVerified: new Date() },
+      });
+    }
+    await tx.emailVerification.deleteMany({ where: { userId: rec.userId } });
+    return true;
+  });
+
+  if (!done)
+    return fail("This link is invalid or has expired. Log in or register again to get a new one.");
   return ok();
 }

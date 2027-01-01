@@ -41,10 +41,10 @@ export default async function Footer() {
             {s.contactPhone && (
               <li><a href={`tel:${s.contactPhone}`} className="transition hover:text-[var(--ink)]">{s.contactPhone}</a></li>
             )}
-            {s.instagramUrl && (
+            {s.instagramUrl && /^https?:\/\//i.test(s.instagramUrl) && (
               <li><a href={s.instagramUrl} target="_blank" rel="noopener noreferrer" className="transition hover:text-[var(--ink)]">Instagram</a></li>
             )}
-            {s.facebookUrl && (
+            {s.facebookUrl && /^https?:\/\//i.test(s.facebookUrl) && (
               <li><a href={s.facebookUrl} target="_blank" rel="noopener noreferrer" className="transition hover:text-[var(--ink)]">Facebook</a></li>
             )}
           </ul>

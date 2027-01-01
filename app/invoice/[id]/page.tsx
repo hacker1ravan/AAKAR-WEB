@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
@@ -122,7 +121,7 @@ export default async function Invoice({
       <p className="text-xs">{gst ? "All prices include GST. " : ""}This is a computer generated invoice.</p>
       <div className="flex gap-3 items-center print:hidden">
         <PrintButton />
-        <Link href={pdfHref} className="btn btn-outline">Download PDF</Link>
+        <a href={pdfHref} className="btn btn-outline">Download PDF</a>
       </div>
     </main>
   );

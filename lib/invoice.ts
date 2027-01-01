@@ -22,14 +22,35 @@ export function buildInvoice(
   intra = false
 ) {
   const gross = order.items.reduce((n, i) => n + i.price * i.quantity, 0);
-  let left = order.discount;
-  const last = order.items.length - 1;
+  const targetDiscount = Math.min(Math.max(0, order.discount), gross);
+  const grosses = order.items.map((i) => i.price * i.quantity);
+  const shares = grosses.map(() => 0);
+
+  if (gross > 0 && targetDiscount > 0) {
+    const exact = grosses.map((g) => (targetDiscount * g) / gross);
+    let assigned = 0;
+    for (let idx = 0; idx < exact.length; idx++) {
+      shares[idx] = Math.min(grosses[idx], Math.floor(exact[idx]));
+      assigned += shares[idx];
+    }
+    let rem = targetDiscount - assigned;
+    if (rem > 0) {
+      const orderIdx = exact
+        .map((val, idx) => ({ idx, frac: val - shares[idx] }))
+        .sort((a, b) => b.frac - a.frac);
+      for (const { idx } of orderIdx) {
+        if (rem <= 0) break;
+        if (shares[idx] < grosses[idx]) {
+          shares[idx] += 1;
+          rem -= 1;
+        }
+      }
+    }
+  }
 
   const lines = order.items.map((i, idx) => {
-    const g = i.price * i.quantity;
-    const share = idx === last ? left : gross ? Math.round((order.discount * g) / gross) : 0;
-    left -= share;
-    const net = g - share;
+    const g = grosses[idx];
+    const net = g - shares[idx];
     const t = split(net, i.gstRate);
     return {
       ...i, net, ...t, ...taxSplit(t.tax, intra), rate: i.gstRate,

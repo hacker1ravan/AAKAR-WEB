@@ -7,7 +7,8 @@ export default withAuth(
   function middleware(req) {
     const token = req.nextauth.token;
     if (token?.role !== "admin") return NextResponse.redirect(new URL("/", req.url));
-    if (process.env.ADMIN_REQUIRE_2FA === "1" && !token.tf && !req.nextUrl.pathname.startsWith("/admin/security"))
+    const p = req.nextUrl.pathname;
+    if (process.env.ADMIN_REQUIRE_2FA === "1" && !token.tf && p !== "/admin/security" && !p.startsWith("/admin/security/"))
       return NextResponse.redirect(new URL("/admin/security", req.url));
   },
   {

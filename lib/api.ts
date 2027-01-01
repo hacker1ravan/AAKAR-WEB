@@ -44,7 +44,9 @@ export function adminRoute<T = any>(
           ip: clientIp(req),
         });
       return res;
-    } catch (e) {
+    } catch (e: any) {
+      if (e?.code === "P2025") return fail("Not found", 404);
+      if (e?.code === "P2002") return fail("A record with this value already exists", 409);
       await reportError(e, `${req.method} ${new URL(req.url).pathname}`);
       return fail("Server error", 500);
     }

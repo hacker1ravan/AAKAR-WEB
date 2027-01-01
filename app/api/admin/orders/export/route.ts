@@ -4,8 +4,12 @@ import { csvResponse } from "@/lib/csv";
 import { getSettings } from "@/lib/settings";
 
 const STATUSES = ["pending", "paid", "processing", "shipped", "delivered", "cancelled"];
-const day = (s: string | null, end: boolean) =>
-  s && /^\d{4}-\d{2}-\d{2}$/.test(s) ? new Date(`${s}T${end ? "23:59:59.999" : "00:00:00"}+05:30`) : undefined;
+const day = (s: string | null, end: boolean) => {
+  if (!s || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return undefined;
+  const check = new Date(`${s}T00:00:00Z`);
+  if (Number.isNaN(check.getTime()) || check.toISOString().slice(0, 10) !== s) return undefined;
+  return new Date(`${s}T${end ? "23:59:59.999" : "00:00:00"}+05:30`);
+};
 const ist = { timeZone: "Asia/Kolkata" } as const;
 const rs = (p: number) => p / 100;
 

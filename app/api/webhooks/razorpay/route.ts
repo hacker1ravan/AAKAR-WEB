@@ -15,10 +15,19 @@ export async function POST(req: Request) {
   if (sig.length !== expected.length || !crypto.timingSafeEqual(sig, expected))
     return new Response("Bad signature", { status: 400 });
 
-  const event = JSON.parse(raw);
-  if (event.event === "payment.captured" || event.event === "order.paid") {
-    const pay = event.payload.payment.entity;
-    await markOrderPaid(pay.order_id, pay.id);
+  let event: any;
+  try {
+    event = JSON.parse(raw);
+  } catch {
+    return new Response("Invalid JSON", { status: 400 });
+  }
+  if (event?.event === "payment.captured" || event?.event === "order.paid") {
+    const pay = event?.payload?.payment?.entity;
+    if (typeof pay?.order_id === "string" && typeof pay?.id === "string") {
+      const amount = typeof pay.amount === "number" ? pay.amount : undefined;
+      const currency = typeof pay.currency === "string" ? pay.currency : undefined;
+      await markOrderPaid(pay.order_id, pay.id, amount, currency);
+    }
   }
   return new Response("ok");
 }

@@ -1,5 +1,5 @@
 "use client";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { api } from "@/lib/fetcher";
 import { useForm, useAction } from "@/lib/hooks";
 import { FormMessage, Section, TextField, CheckField, ColorField, ImageField, SubmitButton } from "@/components/ui/fields";
@@ -7,20 +7,26 @@ import { FormMessage, Section, TextField, CheckField, ColorField, ImageField, Su
 export default function SettingsPage() {
   const { values: s, setValues, field } = useForm<Record<string, any>>({});
   const { run, loading, msg, status } = useAction();
+  const [loaded, setLoaded] = useState(false);
+  const [loadErr, setLoadErr] = useState("");
 
   // Money is stored in paise but edited in rupees
   useEffect(() => {
-    api("/api/admin/settings").then((d) =>
-      setValues({
-        ...d,
-        shippingFlatRate: d.shippingFlatRate / 100,
-        freeShippingAbove: d.freeShippingAbove / 100,
-        codFee: d.codFee / 100,
-        codMaxOrder: d.codMaxOrder / 100,
+    api("/api/admin/settings")
+      .then((d) => {
+        setValues({
+          ...d,
+          shippingFlatRate: d.shippingFlatRate / 100,
+          freeShippingAbove: d.freeShippingAbove / 100,
+          codFee: d.codFee / 100,
+          codMaxOrder: d.codMaxOrder / 100,
+        });
+        setLoaded(true);
       })
-    );
+      .catch((e) => setLoadErr(e instanceof Error ? e.message : "Could not load settings"));
   }, [setValues]);
-  if (!s.siteName) return <p className="p-6">Loading...</p>;
+  if (loadErr) return <p className="p-6 text-sm text-[var(--danger)]">{loadErr}</p>;
+  if (!loaded) return <p className="p-6">Loading...</p>;
 
   const save = (e: React.FormEvent) => {
     e.preventDefault();

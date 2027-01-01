@@ -17,8 +17,11 @@ export function encrypt(text: string) {
 }
 
 export function decrypt(payload: string) {
-  const [iv, tag, enc] = payload.split(".").map((p) => Buffer.from(p, "base64"));
-  const d = crypto.createDecipheriv("aes-256-gcm", key(), iv);
+  const parts = payload.split(".");
+  if (parts.length !== 3) throw new Error("Invalid encrypted payload");
+  const [iv, tag, enc] = parts.map((p) => Buffer.from(p, "base64"));
+  if (iv.length !== 12 || tag.length !== 16) throw new Error("Invalid encrypted payload");
+  const d = crypto.createDecipheriv("aes-256-gcm", key(), iv, { authTagLength: 16 });
   d.setAuthTag(tag);
   return Buffer.concat([d.update(enc), d.final()]).toString("utf8");
 }

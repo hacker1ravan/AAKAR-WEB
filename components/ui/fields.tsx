@@ -87,26 +87,55 @@ export const ImageField = ({ label, value, onChange, hint }: F<string> & { hint?
   );
 };
 
-export const ImagesField = ({ label, value, onChange }: F<string[]>) => (
-  <div className="text-sm">
-    <span className={labelText}>{label}</span>
-    <div className="flex gap-2 flex-wrap my-2">
-      {value.map((u) => (
-        <div key={u} className="relative">
-          <img src={cld(u, 200)} alt="" className="h-20 border border-[var(--line)] rounded-[var(--radius-sm)]" />
-          <button type="button" aria-label="Remove image" className="absolute -top-2 -right-2 grid h-6 w-6 place-items-center rounded-full bg-[var(--ink)] text-white text-xs shadow-[var(--shadow-sm)]"
-            onClick={() => onChange(value.filter((x) => x !== u))}>×</button>
-        </div>
-      ))}
+export const ImagesField = ({ label, value, onChange }: F<string[]>) => {
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="text-sm">
+      <span className={labelText}>{label}</span>
+      <div className="flex gap-2 flex-wrap my-2">
+        {value.map((u, idx) => (
+          <div key={`${u}-${idx}`} className="relative">
+            <img src={cld(u, 200)} alt="" className="h-20 border border-[var(--line)] rounded-[var(--radius-sm)]" />
+            <button
+              type="button"
+              aria-label="Remove image"
+              className="absolute -top-2 -right-2 grid h-6 w-6 place-items-center rounded-full bg-[var(--ink)] text-white text-xs shadow-[var(--shadow-sm)]"
+              onClick={() => onChange(value.filter((_, i) => i !== idx))}
+            >
+              ×
+            </button>
+          </div>
+        ))}
+      </div>
+      <input
+        type="file"
+        accept="image/jpeg,image/png,image/webp,image/gif,image/avif"
+        multiple
+        disabled={busy}
+        onChange={async (e) => {
+          const files = Array.from(e.target.files ?? []);
+          if (!files.length) return;
+          setBusy(true);
+          try {
+            const results = await Promise.allSettled(files.map((f) => upload(f)));
+            const urls: string[] = [];
+            const errors: string[] = [];
+            for (const r of results) {
+              if (r.status === "fulfilled") urls.push(r.value);
+              else errors.push(r.reason instanceof Error ? r.reason.message : "Upload failed");
+            }
+            if (urls.length) onChange([...value, ...urls]);
+            if (errors.length) alert(`Some uploads failed: ${errors.join(", ")}`);
+          } finally {
+            setBusy(false);
+            e.target.value = "";
+          }
+        }}
+      />
+      {busy && <p className="mt-1 text-xs text-[var(--ink-soft)]">Uploading…</p>}
     </div>
-    <input type="file" accept="image/*" multiple
-      onChange={async (e) => {
-        const files = Array.from(e.target.files ?? []);
-        const urls = await Promise.all(files.map((f) => upload(f))).catch((er) => (alert(er.message), [] as string[]));
-        onChange([...value, ...urls]);
-      }} />
-  </div>
-);
+  );
+};
 
 /**
  * Shared status/feedback line for forms. Renders nothing when empty; otherwise
@@ -129,8 +158,16 @@ export const FormMessage = ({
   );
 };
 
-export const SubmitButton = ({ loading, children }: { loading: boolean; children: React.ReactNode }) => (
-  <button disabled={loading} className="btn btn-dark btn-block">
+export const SubmitButton = ({
+  loading,
+  disabled,
+  children,
+}: {
+  loading: boolean;
+  disabled?: boolean;
+  children: React.ReactNode;
+}) => (
+  <button disabled={loading || disabled} className="btn btn-dark btn-block">
     {loading ? "Please wait..." : children}
   </button>
 );

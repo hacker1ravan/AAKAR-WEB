@@ -5,7 +5,7 @@ import { priceCart, UserError } from "@/lib/pricing";
 import { ok, fail } from "@/lib/api";
 
 const schema = z.object({
-  items: z.array(z.object({ variantId: z.string().min(1), qty: z.number().int().min(1).max(10) })).min(1),
+  items: z.array(z.object({ variantId: z.string().min(1), qty: z.number().int().min(1).max(10) })).min(1).max(50),
   couponCode: z.string().max(20).optional(),
   pincode: z.string().max(6).optional(),
   method: z.enum(["online", "cod"]).optional(),

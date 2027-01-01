@@ -21,7 +21,8 @@ export async function POST(req: Request) {
         payload.paymentDetails?.find((p) => p.state === "COMPLETED")?.transactionId ??
         payload.paymentDetails?.[0]?.transactionId ??
         payload.merchantOrderId;
-      await markOrderPaidPhonePe(String(payload.merchantOrderId), String(txnId));
+      const amount = typeof payload.amount === "number" ? payload.amount : undefined;
+      await markOrderPaidPhonePe(String(payload.merchantOrderId), String(txnId), amount);
     }
     return new Response("ok");
   } catch (e) {

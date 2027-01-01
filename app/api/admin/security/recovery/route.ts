@@ -18,11 +18,21 @@ export async function POST(req: Request) {
 
   const u = await prisma.user.findUnique({ where: { id: me.id }, select: { totpEnabled: true, totpSecret: true, totpLastStep: true } });
   if (!u?.totpEnabled || !u.totpSecret) return fail("Two-factor login is not on.", 409);
-  const step = verifyTotp(decrypt(u.totpSecret), p.data.code, u.totpLastStep);
+  let secret: string;
+  try {
+    secret = decrypt(u.totpSecret);
+  } catch {
+    return fail("Two-factor configuration could not be read.", 500);
+  }
+  const step = verifyTotp(secret, p.data.code, u.totpLastStep);
   if (step === null) return fail("That code is not correct");
 
   const codes = newRecoveryCodes();
-  await prisma.user.update({ where: { id: me.id }, data: { recoveryCodes: codes.hashes, totpLastStep: step } });
+  const updated = await prisma.user.updateMany({
+    where: { id: me.id, totpEnabled: true, totpLastStep: { lt: step } },
+    data: { recoveryCodes: codes.hashes, totpLastStep: step },
+  });
+  if (updated.count !== 1) return fail("That code was already used. Wait for the next code.", 409);
   await audit({ actor: me, action: "backup codes renewed" });
   return ok({ recoveryCodes: codes.plain });
 }

@@ -27,12 +27,15 @@ export async function POST(req: Request) {
   });
   if (!bought) return fail("Only customers who received this product can review it", 403);
 
+  const prod = await prisma.product.findUnique({ where: { id: p.data.productId }, select: { id: true } });
+  if (!prod) return fail("Product not found", 404);
+
   const u = await prisma.user.findUnique({ where: { id: user.id }, select: { name: true } });
-  const userName = (u?.name ?? "Customer").split(" ")[0];
+  const userName = u?.name?.trim().split(/\s+/)[0] || "Customer";
 
   const r = await prisma.review.upsert({
     where: { productId_userId: { productId: p.data.productId, userId: user.id } },
-    update: { rating: p.data.rating, comment: p.data.comment, status: "pending" },
+    update: { rating: p.data.rating, comment: p.data.comment, userName, status: "pending" },
     create: { productId: p.data.productId, userId: user.id, userName, rating: p.data.rating, comment: p.data.comment },
   });
   return ok(r, 201);

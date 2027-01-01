@@ -7,7 +7,7 @@ import { razorpay } from "@/lib/razorpay";
 
 const schema = z.object({
   status: z.enum(["approved", "rejected", "received", "refunded"]),
-  adminNote: z.string(),
+  adminNote: z.string().trim().max(500),
 });
 
 // Allowed steps: requested -> approved or rejected -> received -> refunded
@@ -42,7 +42,13 @@ export const PUT = adminRoute(async (_, { params, body }) => {
   }
 
   const online = body.status === "refunded" && r.order.paymentMethod !== "cod";
-  if (online && !r.order.razorpayPaymentId) return fail("No payment found for this order");
+  const isPhonePe = online && !r.order.razorpayPaymentId && !!r.order.phonepeTransactionId;
+  if (online && r.order.status === "cancelled") {
+    return fail("This order is already cancelled. Verify any refund manually in your payment dashboard before marking refunded.", 409);
+  }
+  if (online && !r.order.razorpayPaymentId && !isPhonePe) {
+    return fail("No payment found for this order");
+  }
 
   // Atomically claim this transition. If two requests arrive together (double click, two tabs),
   // only one moves the return out of its current status; the other gets count 0 and stops here.
@@ -53,31 +59,48 @@ export const PUT = adminRoute(async (_, { params, body }) => {
   });
   if (claim.count === 0) return fail("This return was just updated. Please refresh and try again.", 409);
 
-  if (online) {
+  // Only Razorpay refunds are executed via API here; PhonePe refunds must be confirmed manually in the PhonePe dashboard.
+  if (online && !isPhonePe) {
     try {
-      await razorpay().payments.refund(r.order.razorpayPaymentId!, { amount: r.order.total });
-    } catch (e) {
-      console.error(e);
-      // The refund did not go through, so undo the status change we just claimed.
-      await prisma.returnRequest.updateMany({
-        where: { id: r.id, status: "refunded" },
-        data: { status: r.status, adminNote: r.adminNote },
+      await razorpay().payments.refund(r.order.razorpayPaymentId!, {
+        amount: r.order.total,
+        notes: { returnId: r.id, orderId: r.order.id },
       });
-      return fail("Razorpay refund failed", 502);
+    } catch (e: any) {
+      console.error(e);
+      // Only roll back on explicit 4xx client rejections from Razorpay.
+      // For network errors, timeouts, or 5xx responses, the refund may already have succeeded —
+      // keep the status as "refunded" so an admin cannot accidentally trigger a second refund.
+      const statusCode = Number(e?.statusCode ?? e?.status ?? 0);
+      if (statusCode >= 400 && statusCode < 500) {
+        await prisma.returnRequest.updateMany({
+          where: { id: r.id, status: "refunded" },
+          data: { status: r.status, adminNote: r.adminNote },
+        });
+        return fail("Razorpay rejected the refund request", 502);
+      }
+      return fail(
+        "Could not confirm the Razorpay refund response. Check the Razorpay dashboard before retrying so you do not refund twice.",
+        502
+      );
     }
   }
 
   const updated = await prisma.returnRequest.findUnique({ where: { id: r.id } });
 
-  const s = await getSettings();
-  const lines = [
-    `Hi ${r.order.user.name ?? "there"},`,
-    body.status === "refunded" && r.order.paymentMethod === "cod"
-      ? "Your return is complete. As this was a Cash on Delivery order, we will contact you to send your refund by UPI or bank transfer."
-      : TEXT[body.status],
-  ];
-  if (body.adminNote) lines.push(`Note: ${body.adminNote}`);
-  if (body.status === "approved") lines.push(`Return address: ${s.address || "please contact us"}`);
-  await sendMail(r.order.user.email, `${s.siteName}: return ${body.status}`, lines);
+  try {
+    const s = await getSettings();
+    const lines = [
+      `Hi ${r.order.user.name ?? "there"},`,
+      body.status === "refunded" && r.order.paymentMethod === "cod"
+        ? "Your return is complete. As this was a Cash on Delivery order, we will contact you to send your refund by UPI or bank transfer."
+        : TEXT[body.status],
+    ];
+    if (body.adminNote) lines.push(`Note: ${body.adminNote}`);
+    if (body.status === "approved") lines.push(`Return address: ${s.address || "please contact us"}`);
+    await sendMail(r.order.user.email, `${s.siteName}: return ${body.status}`, lines);
+  } catch (e) {
+    console.error("Return email failed", e);
+  }
   return ok(updated);
 }, schema);

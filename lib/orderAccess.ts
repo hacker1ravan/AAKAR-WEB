@@ -9,5 +9,6 @@ export async function canAccessOrder(
 ) {
   if (token && sameToken(token, order.accessToken)) return true;
   const user = (await getServerSession(authOptions))?.user as any;
-  return !!user && (user.id === order.userId || user.role === "admin");
+  const isAdmin = user?.role === "admin" && (process.env.ADMIN_REQUIRE_2FA !== "1" || !!user.tf);
+  return !!user && (user.id === order.userId || isAdmin);
 }

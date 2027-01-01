@@ -128,9 +128,9 @@ function OrderPanel({ order, couriers, onDone }: { order: any; couriers: string[
           {STATUSES.map((s) => <option key={s}>{s}</option>)}
         </select>
       </label>
-      {v.status === "cancelled" && order.status !== "cancelled" && order.paymentMethod !== "cod" && order.razorpayPaymentId && (
+      {v.status === "cancelled" && order.status !== "cancelled" && order.paymentMethod !== "cod" && (order.razorpayPaymentId || order.phonepeTransactionId) && (
         <p role="alert" className="rounded-md border border-[var(--warn)] bg-[color-mix(in_oklab,var(--warn)_10%,var(--surface))] text-[var(--warn)] text-sm p-3">
-          This order was paid online. Cancelling restores stock but does <strong>not</strong> refund the customer automatically — issue the {inr(order.total)} refund yourself in the Razorpay dashboard.
+          This order was paid online. Cancelling restores stock but does <strong>not</strong> refund the customer automatically — issue the {inr(order.total)} refund yourself in the {order.phonepeTransactionId && !order.razorpayPaymentId ? "PhonePe" : "Razorpay"} dashboard.
         </p>
       )}
       {v.status === "shipped" && (

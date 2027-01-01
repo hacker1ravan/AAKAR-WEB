@@ -16,10 +16,12 @@ export async function POST(req: Request) {
   const p = schema.safeParse(await req.json().catch(() => null));
   if (!p.success) return fail("Please fill all fields correctly");
   const s = await getSettings();
+  if (!s.contactEmail) return fail("Contact email is not configured right now.", 503);
   const name = p.data.name.replace(/[\r\n]+/g, " ");
-  await sendMail(s.contactEmail, `Contact form: ${name}`, [
+  const sent = await sendMail(s.contactEmail, `Contact form: ${name}`, [
     `From: ${name} (${p.data.email})`,
     p.data.message,
   ]);
+  if (!sent) return fail("Could not send your message right now. Please try again later.", 502);
   return ok();
 }

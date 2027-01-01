@@ -5,7 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { rateLimit, clientIp } from "@/lib/rateLimit";
 import { ok, fail } from "@/lib/api";
 
-const schema = z.object({ token: z.string().min(10), password: z.string().min(8).max(100) });
+const schema = z.object({ token: z.string().min(10).max(200), password: z.string().min(8).max(100) });
 const hash = (t: string) => crypto.createHash("sha256").update(t).digest("hex");
 
 export async function POST(req: Request) {
@@ -18,13 +18,25 @@ export async function POST(req: Request) {
   if (!rec || rec.expiresAt < new Date())
     return fail("This link is invalid or has expired. Please request a new one.");
 
-  await prisma.$transaction([
-    prisma.user.update({
-      where: { id: rec.userId },
-      data: { password: await bcrypt.hash(p.data.password, 10), sessionVersion: { increment: 1 } },
-    }),
-    prisma.user.updateMany({ where: { id: rec.userId, emailVerified: null }, data: { emailVerified: new Date() } }),
-    prisma.passwordReset.deleteMany({ where: { userId: rec.userId } }),
-  ]);
+  const newHash = await bcrypt.hash(p.data.password, 10);
+  const done = await prisma.$transaction(async (tx) => {
+    const claimed = await tx.passwordReset.deleteMany({
+      where: { id: rec.id, expiresAt: { gt: new Date() } },
+    });
+    if (claimed.count !== 1) return false;
+
+    const updated = await tx.user.updateMany({
+      where: { id: rec.userId, role: { notIn: ["guest", "deleted"] } },
+      data: { password: newHash, sessionVersion: { increment: 1 } },
+    });
+    if (updated.count !== 1) return false;
+
+    await tx.user.updateMany({ where: { id: rec.userId, emailVerified: null }, data: { emailVerified: new Date() } });
+    await tx.passwordReset.deleteMany({ where: { userId: rec.userId } });
+    await tx.emailVerification.deleteMany({ where: { userId: rec.userId } });
+    return true;
+  });
+
+  if (!done) return fail("This link is invalid or has expired. Please request a new one.");
   return ok();
 }

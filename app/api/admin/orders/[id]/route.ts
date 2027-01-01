@@ -10,7 +10,19 @@ const schema = z
     note: z.string().max(300),
     courier: z.string().trim().max(60),
     trackingNumber: z.string().trim().max(60),
-    trackingUrl: z.string().trim().max(500).refine((v) => v === "" || /^https?:\/\//.test(v), "The tracking link must start with http:// or https://"),
+    trackingUrl: z
+      .string()
+      .trim()
+      .max(500)
+      .refine((v) => {
+        if (v === "") return true;
+        try {
+          const u = new URL(v);
+          return u.protocol === "http:" || u.protocol === "https:";
+        } catch {
+          return false;
+        }
+      }, "The tracking link must be a valid http:// or https:// URL"),
     notify: z.boolean(),
   })
   .refine((d) => d.status !== "shipped" || !!d.trackingNumber, {
@@ -26,7 +38,7 @@ export const PUT = adminRoute(async (_, { params, body }) => {
   try {
     return ok(await setOrderStatus(params.id, body.status, { ...body, trackingUrl }));
   } catch (e) {
-    if (e instanceof OrderError) return fail(e.message, 409);
+    if (e instanceof OrderError) return fail(e.message, e.message === "Order not found" ? 404 : 409);
     throw e;
   }
 }, schema);

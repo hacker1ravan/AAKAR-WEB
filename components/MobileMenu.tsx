@@ -95,6 +95,8 @@ export default function MobileMenu() {
               role="dialog"
               aria-modal="true"
               aria-label="Menu"
+              aria-hidden={!open}
+              inert={!open}
               className={`fixed right-0 top-0 z-50 flex h-full w-[82%] max-w-xs flex-col bg-[var(--surface)] shadow-[var(--shadow-lg)] transition-transform duration-200 ease-out ${
                 open ? "translate-x-0" : "translate-x-full"
               }`}

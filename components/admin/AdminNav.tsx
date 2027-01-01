@@ -124,6 +124,8 @@ export default function AdminNav({ lowStock }: { lowStock: number }) {
         role="dialog"
         aria-modal="true"
         aria-label="Admin menu"
+        aria-hidden={!open}
+        inert={!open}
         className={`lg:hidden fixed left-0 top-0 z-50 flex h-full w-[82%] max-w-xs flex-col bg-[var(--surface)] shadow-[var(--shadow-lg)] transition-transform duration-200 ease-out ${
           open ? "translate-x-0" : "-translate-x-full"
         }`}

@@ -2,6 +2,7 @@ import { z } from "zod";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { rateLimit } from "@/lib/rateLimit";
 import { ok, fail } from "@/lib/api";
 
 export async function GET() {
@@ -14,17 +15,24 @@ export async function GET() {
 export async function POST(req: Request) {
   const user = (await getServerSession(authOptions))?.user as any;
   if (!user) return fail("Please log in", 401);
+  if (!(await rateLimit(`wishlist:${user.id}`, 60, 600)))
+    return fail("Too many requests. Try again shortly.", 429);
   const p = z.object({ productId: z.string().min(1) }).safeParse(await req.json().catch(() => null));
   if (!p.success) return fail("Invalid input");
   const { productId } = p.data;
 
-  const exists = await prisma.wishlist.findUnique({ where: { userId_productId: { userId: user.id, productId } } });
-  if (exists) {
-    await prisma.wishlist.delete({ where: { id: exists.id } });
-    return ok({ saved: false });
-  }
-  const product = await prisma.product.findUnique({ where: { id: productId }, select: { active: true } });
+  const deleted = await prisma.wishlist.deleteMany({ where: { userId: user.id, productId } });
+  if (deleted.count > 0) return ok({ saved: false });
+
+  const product = await prisma.product.findUnique({ where: { id: productId }, select: { active: true, category: true } });
   if (!product?.active) return fail("Not found", 404);
-  await prisma.wishlist.create({ data: { userId: user.id, productId } }).catch(() => {});
+  const cat = await prisma.category.findUnique({ where: { name: product.category }, select: { active: true } });
+  if (cat && !cat.active) return fail("Not found", 404);
+
+  try {
+    await prisma.wishlist.create({ data: { userId: user.id, productId } });
+  } catch (e: any) {
+    if (e?.code !== "P2002") throw e;
+  }
   return ok({ saved: true });
 }

@@ -15,7 +15,8 @@ function buildProvider(name: "brevo" | "zoho"): Provider | null {
     const user = process.env.ZOHO_EMAIL;
     const pass = process.env.ZOHO_APP_PASSWORD;
     if (!user || !pass) return null;
-    const port = Number(process.env.ZOHO_SMTP_PORT || 465);
+    const rawPort = Number(process.env.ZOHO_SMTP_PORT?.trim() || 465);
+    const port = Number.isInteger(rawPort) && rawPort >= 1 && rawPort <= 65535 ? rawPort : 465;
     return {
       name: "zoho",
       transport: nodemailer.createTransport({
@@ -23,20 +24,28 @@ function buildProvider(name: "brevo" | "zoho"): Provider | null {
         port,
         secure: port === 465,
         auth: { user, pass },
+        connectionTimeout: 8_000,
+        greetingTimeout: 8_000,
+        socketTimeout: 15_000,
       }),
       // Zoho SMTP rejects a From that isn't the authenticated mailbox.
       from: user,
     };
   }
-  // brevo — the existing SMTP_* configuration, unchanged.
-  if (!process.env.SMTP_HOST || !process.env.SMTP_USER) return null;
+  // brevo — the existing SMTP_* configuration, unchanged (requiring password too).
+  if (!process.env.SMTP_HOST || !process.env.SMTP_USER || !process.env.SMTP_PASS) return null;
+  const rawPort = Number(process.env.SMTP_PORT?.trim() || 587);
+  const port = Number.isInteger(rawPort) && rawPort >= 1 && rawPort <= 65535 ? rawPort : 587;
   return {
     name: "brevo",
     transport: nodemailer.createTransport({
       host: process.env.SMTP_HOST,
-      port: Number(process.env.SMTP_PORT || 587),
-      secure: process.env.SMTP_PORT === "465",
+      port,
+      secure: port === 465,
       auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS },
+      connectionTimeout: 8_000,
+      greetingTimeout: 8_000,
+      socketTimeout: 15_000,
     }),
     from: process.env.SMTP_FROM || process.env.SMTP_USER,
   };
@@ -51,7 +60,7 @@ function provider(name: "brevo" | "zoho"): Provider | null {
 // as an automatic fallback. Unconfigured providers drop out.
 function mailProviders(): Provider[] {
   const order: ("brevo" | "zoho")[] =
-    process.env.EMAIL_PROVIDER === "zoho" ? ["zoho", "brevo"] : ["brevo", "zoho"];
+    process.env.EMAIL_PROVIDER?.trim().toLowerCase() === "zoho" ? ["zoho", "brevo"] : ["brevo", "zoho"];
   return order.map(provider).filter((p): p is Provider => p !== null);
 }
 
@@ -66,7 +75,7 @@ async function deliver(
   for (const p of providers) {
     try {
       await p.transport.sendMail({
-        from: `"${siteName.replace(/["\r\n]/g, "")}" <${p.from}>`,
+        from: `"${siteName.replace(/["\\\r\n]/g, "")}" <${p.from}>`,
         ...mail,
       });
       return;
@@ -110,7 +119,7 @@ export function renderEmail(
   const siteUrl = /^https?:\/\//.test(s.siteUrl) ? esc(s.siteUrl) : "";
   const preheader = esc(opts.preheader || lines.find(Boolean) || subject);
 
-  const header = s.logoUrl
+  const header = s.logoUrl && /^https?:\/\//i.test(s.logoUrl)
     ? `<img src="${esc(cld(s.logoUrl, 400))}" alt="${siteName}" height="40" style="display:block;height:40px;width:auto;border:0;outline:none">`
     : `<span style="font-size:20px;font-weight:700;letter-spacing:.5px;color:${onBrand};text-decoration:none">${siteName}</span>`;
 
@@ -204,9 +213,9 @@ export async function sendMail(
   button?: Button,
   attachments?: { filename: string; content: Buffer; contentType: string }[],
   opts: MailOpts = {}
-) {
+): Promise<boolean> {
   try {
-    if (!to) return;
+    if (!to) return false;
     // Never let a stray CR/LF in the subject (e.g. from an admin-set site name) fold into mail headers.
     subject = subject.replace(/[\r\n]+/g, " ").trim();
     // Automated tests: write the email to a file instead of sending it
@@ -216,19 +225,21 @@ export async function sendMail(
         process.env.E2E_MAIL_LOG,
         `\n[email not sent: test mode]\nTo: ${to}\nSubject: ${subject}\n${lines.join("\n")}${button ? `\n${button.text}: ${button.url}` : ""}${attachments?.length ? `\n[attachments: ${attachments.map((a) => `${a.filename} (${a.content.length} bytes)`).join(", ")}]` : ""}\n`
       );
-      return;
+      return true;
     }
     const providers = mailProviders();
     // No email account set up yet (normal while developing): show the email in the terminal instead.
     if (providers.length === 0) {
       console.log(`\n[email not sent: SMTP not configured]\nTo: ${to}\nSubject: ${subject}\n${lines.join("\n")}${button ? `\n${button.text}: ${button.url}` : ""}${attachments?.length ? `\n[attachments: ${attachments.map((a) => `${a.filename} (${a.content.length} bytes)`).join(", ")}]` : ""}\n`);
-      return;
+      return false;
     }
     const s = await getSettings();
     const html = renderEmail(s, subject, lines, button, opts);
     await deliver(providers, { to, subject, html, attachments }, s.siteName);
+    return true;
   } catch (e) {
     console.error("Mail failed", e); // never break the order flow because of email
+    return false;
   }
 }
 

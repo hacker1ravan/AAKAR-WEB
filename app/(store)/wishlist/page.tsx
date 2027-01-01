@@ -11,8 +11,15 @@ export default async function Wishlist() {
   if (!user) redirect("/login?next=/wishlist");
 
   const rows = await prisma.wishlist.findMany({ where: { userId: user.id }, orderBy: { createdAt: "desc" } });
+  const inactiveCats = (
+    await prisma.category.findMany({ where: { active: false }, select: { name: true } })
+  ).map((c) => c.name);
   const products = await prisma.product.findMany({
-    where: { id: { in: rows.map((r) => r.productId) }, active: true },
+    where: {
+      id: { in: rows.map((r) => r.productId) },
+      active: true,
+      ...(inactiveCats.length ? { NOT: { category: { in: inactiveCats } } } : {}),
+    },
     include: { variants: true },
   });
   const byId = new Map(products.map((p) => [p.id, p]));

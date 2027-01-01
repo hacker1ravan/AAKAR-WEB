@@ -21,6 +21,8 @@ export async function POST(req: Request) {
     return fail("Order not found", 404);
   if (order.status !== "pending") return fail("This order is already processed", 409);
   if (order.paymentMethod === "cod") return fail("This is a Cash on Delivery order", 400);
+  if (order.phonepeMerchantOrderId)
+    return fail("Payment was already started with PhonePe. Please complete it with PhonePe or place a new order.", 409);
 
   const s = await getSettings();
   const reply = (razorpayOrderId: string, amount: number) =>

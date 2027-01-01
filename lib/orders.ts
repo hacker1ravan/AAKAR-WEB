@@ -46,6 +46,15 @@ type Opts = {
   onlyFrom?: string[]; // refuse unless the order is currently in one of these statuses
 };
 
+const ALLOWED_TRANSITIONS: Record<string, string[]> = {
+  pending: ["paid", "processing", "cancelled"],
+  paid: ["processing", "shipped", "cancelled"],
+  processing: ["shipped", "delivered", "cancelled"],
+  shipped: ["delivered"],
+  delivered: [],
+  cancelled: [],
+};
+
 // Every status change goes through here so the timeline, stock and emails stay consistent.
 export async function setOrderStatus(orderId: string, status: string, o: Opts = {}) {
   const { note = "", notify = true } = o;
@@ -57,9 +66,29 @@ export async function setOrderStatus(orderId: string, status: string, o: Opts = 
       throw new OrderError("This order has already moved on and can no longer be changed here.");
     if (prev.status === "cancelled" && status !== "cancelled")
       throw new OrderError("A cancelled order cannot be reopened. Ask the customer to place a new order.");
+    if (prev.status === status)
+      throw new OrderError(`This order is already ${status}.`);
+    const allowed = ALLOWED_TRANSITIONS[prev.status] ?? [];
+    if (!allowed.includes(status))
+      throw new OrderError(`Cannot change an order from ${prev.status} to ${status}.`);
+
+    // Atomically claim the status transition BEFORE touching stock or coupons, so two concurrent
+    // cancellations (or a cancel racing a payment) can never double-restock or overwrite a paid order.
+    const claim = await tx.order.updateMany({
+      where: { id: orderId, status: prev.status },
+      data: {
+        status,
+        ...(o.courier !== undefined && { courier: o.courier }),
+        ...(o.trackingNumber !== undefined && { trackingNumber: o.trackingNumber }),
+        ...(o.trackingUrl !== undefined && { trackingUrl: o.trackingUrl }),
+        ...(status === "delivered" && !prev.deliveredAt && { deliveredAt: new Date() }),
+      },
+    });
+    if (claim.count === 0)
+      throw new OrderError("This order has already moved on and can no longer be changed here.");
 
     // Cancelling puts the stock (and the coupon use) back, exactly once.
-    if (status === "cancelled" && prev.status !== "cancelled") {
+    if (status === "cancelled") {
       for (const i of prev.items)
         await tx.variant.updateMany({
           where: { id: i.variantId },
@@ -72,175 +101,255 @@ export async function setOrderStatus(orderId: string, status: string, o: Opts = 
         });
     }
 
-    return tx.order.update({
+    await tx.orderEvent.create({ data: { orderId, status, note } });
+    return tx.order.findUniqueOrThrow({
       where: { id: orderId },
-      data: {
-        status,
-        ...(o.courier !== undefined && { courier: o.courier }),
-        ...(o.trackingNumber !== undefined && { trackingNumber: o.trackingNumber }),
-        ...(o.trackingUrl !== undefined && { trackingUrl: o.trackingUrl }),
-        ...(status === "delivered" && { deliveredAt: new Date() }),
-        events: { create: { status, note } },
-      },
       // never include the password hash
       include: { user: { select: { name: true, email: true, role: true } } },
     });
   });
 
   if (notify && TEXT[status]) {
-    const s = await getSettings();
-
-    // Load the full order (with items) for the summary block. Read-only and best-effort —
-    // if it fails the email still goes out without the summary.
-    let full: Awaited<ReturnType<typeof prisma.order.findUnique>> | null = null;
-    try {
-      full = await prisma.order.findUnique({ where: { id: order.id }, include: { items: true } });
-    } catch (e) {
-      console.error("Order email summary failed", e);
-    }
-
-    const lines = [`Hi ${order.user.name ?? "there"},`, TEXT[status]];
-    if (note) lines.push(`Note: ${note}`);
-    if (!full) lines.push(`Order: #${order.id.slice(-8).toUpperCase()}`);
-    if (status === "shipped" && order.trackingNumber)
-      lines.push(`Courier: ${order.courier || "-"}`, `Tracking number: ${order.trackingNumber}`);
-    if (status === "shipped" && order.trackingUrl && /^https?:\/\//.test(order.trackingUrl))
-      lines.push(`Track your parcel: ${order.trackingUrl}`);
-
-    // The invoice goes out with the "shipped" email.
-    let attachments: { filename: string; content: Buffer; contentType: string }[] | undefined;
-    if (status === "shipped") {
-      try {
-        const inv = await getInvoice(order.id);
-        if (inv) {
-          attachments = [{ filename: `invoice-${inv.no}.pdf`, content: await invoicePdf(inv), contentType: "application/pdf" }];
-          lines.push("Your invoice is attached.");
-        }
-      } catch (e) {
-        console.error("Invoice PDF failed", e);
-      }
-    }
-
-    // Guests have no login, so their email link carries a private token instead.
-    const link = order.user.role === "guest" ? `${s.siteUrl}/track/${order.accessToken}` : `${s.siteUrl}/orders/${order.id}`;
-    const meta = EMAIL_META[status];
-    const subject = `${s.siteName}: ${SUBJECTS[status] ?? `order ${status}`}`;
-    const button = { text: status === "shipped" ? "Track your order" : "View your order", url: link };
-
-    // Preferred path: render the modern react-email template. If rendering fails for any
-    // reason we fall back to the original plain renderer so the customer is always emailed.
-    let html: string | undefined;
-    try {
-      html = await renderOrderEmail({
-        settings: s,
-        subject,
-        orderId: order.id,
-        preheader: meta?.preheader,
-        heading: meta?.heading,
-        badge: meta?.badge,
-        accent: meta?.accent,
-        greeting: `Hi ${order.user.name ?? "there"},`,
-        message: TEXT[status],
-        note: note || undefined,
-        tracking:
-          status === "shipped"
-            ? { courier: order.courier || undefined, number: order.trackingNumber || undefined, url: order.trackingUrl || undefined }
-            : undefined,
-        invoiceAttached: !!attachments?.length,
-        button,
-        order: full,
-        showReview: status === "delivered",
-      });
-    } catch (e) {
-      console.error("react-email render failed, using plain template", e);
-    }
-
-    if (html) {
-      await sendRenderedMail(order.user.email, subject, html, { attachments, textLines: lines });
-    } else {
-      let bodyHtml: string | undefined;
-      try {
-        if (full) {
-          bodyHtml = orderSummaryHtml(full);
-          if (status === "delivered") bodyHtml += reviewPromptHtml(full, s.siteUrl);
-        }
-      } catch (e) {
-        console.error("Order email summary failed", e);
-      }
-      await sendMail(
-        order.user.email,
-        subject,
-        lines,
-        button,
-        attachments,
-        meta ? { heading: meta.heading, badge: meta.badge, accent: meta.accent, preheader: meta.preheader, bodyHtml } : { bodyHtml }
-      );
-    }
+    await notifyOrderStatus(order, status, note);
   }
   return order;
 }
 
-// Used by both the payment verify route and the Razorpay webhook. Safe to run twice.
-export async function markOrderPaid(razorpayOrderId: string, paymentId: string) {
-  const claimed = await prisma.order.updateMany({
-    where: { razorpayOrderId, status: "pending" },
-    data: { status: "paid", razorpayPaymentId: paymentId },
-  });
+async function notifyOrderStatus(
+  order: {
+    id: string;
+    accessToken: string;
+    courier: string;
+    trackingNumber: string;
+    trackingUrl: string;
+    user: { name: string | null; email: string; role: string };
+  },
+  status: string,
+  note: string
+) {
+  const s = await getSettings();
 
-  if (claimed.count === 0) {
-    // Paid for an order we already cancelled (for example, unpaid orders expire after an hour)
-    const o = await prisma.order.findUnique({ where: { razorpayOrderId } });
-    if (o?.status === "cancelled" && !o.razorpayPaymentId) {
-      await prisma.order.update({ where: { id: o.id }, data: { razorpayPaymentId: paymentId } });
-      const s = await getSettings();
-      await sendMail(s.contactEmail, "Refund needed: paid for a cancelled order", [
-        `Order #${o.id.slice(-8).toUpperCase()} was cancelled but the customer paid (payment ${paymentId}).`,
-        "Please refund it from the Razorpay dashboard.",
-      ]);
-    }
-    return;
+  // Load the full order (with items) for the summary block. Read-only and best-effort —
+  // if it fails the email still goes out without the summary.
+  let full: Awaited<ReturnType<typeof prisma.order.findUnique>> | null = null;
+  try {
+    full = await prisma.order.findUnique({ where: { id: order.id }, include: { items: true } });
+  } catch (e) {
+    console.error("Order email summary failed", e);
   }
 
-  const order = await prisma.order.findUnique({ where: { razorpayOrderId } });
-  if (!order) return;
+  const lines = [`Hi ${order.user.name ?? "there"},`, TEXT[status]];
+  if (note) lines.push(`Note: ${note}`);
+  if (!full) lines.push(`Order: #${order.id.slice(-8).toUpperCase()}`);
+  if (status === "shipped" && order.trackingNumber)
+    lines.push(`Courier: ${order.courier || "-"}`, `Tracking number: ${order.trackingNumber}`);
+  if (status === "shipped" && order.trackingUrl && /^https?:\/\//.test(order.trackingUrl))
+    lines.push(`Track your parcel: ${order.trackingUrl}`);
 
-  await setOrderStatus(order.id, "paid", { note: "Payment received" });
-  const s = await getSettings();
-  await sendMail(s.contactEmail, `New order #${order.id.slice(-8).toUpperCase()}`, [
-    `Total: ₹${(order.total / 100).toFixed(2)}`,
-    "Open the admin panel to process it.",
-  ]);
+  // The invoice goes out with the "shipped" email.
+  let attachments: { filename: string; content: Buffer; contentType: string }[] | undefined;
+  if (status === "shipped") {
+    try {
+      const inv = await getInvoice(order.id);
+      if (inv) {
+        const safeNo = inv.no.replace(/[^A-Za-z0-9._-]/g, "-");
+        attachments = [{ filename: `invoice-${safeNo}.pdf`, content: await invoicePdf(inv), contentType: "application/pdf" }];
+        lines.push("Your invoice is attached.");
+      }
+    } catch (e) {
+      console.error("Invoice PDF failed", e);
+    }
+  }
+
+  // Guests have no login, so their email link carries a private token instead.
+  const link = order.user.role === "guest" ? `${s.siteUrl}/track/${order.accessToken}` : `${s.siteUrl}/orders/${order.id}`;
+  const meta = EMAIL_META[status];
+  const subject = `${s.siteName}: ${SUBJECTS[status] ?? `order ${status}`}`;
+  const button = { text: status === "shipped" ? "Track your order" : "View your order", url: link };
+
+  // Preferred path: render the modern react-email template. If rendering fails for any
+  // reason we fall back to the original plain renderer so the customer is always emailed.
+  let html: string | undefined;
+  try {
+    html = await renderOrderEmail({
+      settings: s,
+      subject,
+      orderId: order.id,
+      preheader: meta?.preheader,
+      heading: meta?.heading,
+      badge: meta?.badge,
+      accent: meta?.accent,
+      greeting: `Hi ${order.user.name ?? "there"},`,
+      message: TEXT[status],
+      note: note || undefined,
+      tracking:
+        status === "shipped"
+          ? { courier: order.courier || undefined, number: order.trackingNumber || undefined, url: order.trackingUrl || undefined }
+          : undefined,
+      invoiceAttached: !!attachments?.length,
+      button,
+      order: full,
+      showReview: status === "delivered",
+    });
+  } catch (e) {
+    console.error("react-email render failed, using plain template", e);
+  }
+
+  if (html) {
+    await sendRenderedMail(order.user.email, subject, html, { attachments, textLines: lines });
+  } else {
+    let bodyHtml: string | undefined;
+    try {
+      if (full) {
+        bodyHtml = orderSummaryHtml(full);
+        if (status === "delivered") bodyHtml += reviewPromptHtml(full, s.siteUrl);
+      }
+    } catch (e) {
+      console.error("Order email summary failed", e);
+    }
+    await sendMail(
+      order.user.email,
+      subject,
+      lines,
+      button,
+      attachments,
+      meta ? { heading: meta.heading, badge: meta.badge, accent: meta.accent, preheader: meta.preheader, bodyHtml } : { bodyHtml }
+    );
+  }
+}
+
+export type MarkPaidOutcome =
+  | "paid"
+  | "already_paid"
+  | "cancelled_refund_needed"
+  | "duplicate_payment"
+  | "amount_mismatch"
+  | "not_found";
+
+async function finalizePaidOrder(opts: {
+  where: { razorpayOrderId: string } | { phonepeMerchantOrderId: string };
+  gateway: "Razorpay" | "PhonePe";
+  paymentField: "razorpayPaymentId" | "phonepeTransactionId";
+  paymentId: string;
+  paidAmount?: number;
+  currency?: string;
+}): Promise<MarkPaidOutcome> {
+  const { where, gateway, paymentField, paymentId, paidAmount, currency } = opts;
+
+  const existing = await prisma.order.findUnique({ where });
+  if (!existing) return "not_found";
+
+  if (
+    (paidAmount !== undefined && Number(paidAmount) !== existing.total) ||
+    (currency !== undefined && currency.toUpperCase() !== "INR")
+  ) {
+    const s = await getSettings();
+    await sendMail(s.contactEmail, `URGENT: Payment amount mismatch #${existing.id.slice(-8).toUpperCase()}`, [
+      `Order #${existing.id.slice(-8).toUpperCase()} expects ₹${(existing.total / 100).toFixed(2)} INR,`,
+      `but ${gateway} reported ${paidAmount !== undefined ? `₹${(Number(paidAmount) / 100).toFixed(2)}` : "unknown"} ${currency ?? ""} (${paymentId}).`,
+      "The order was NOT marked paid automatically. Please review and refund/fulfill manually.",
+    ]);
+    return "amount_mismatch";
+  }
+
+  // Single atomic transaction: transition pending -> paid, store payment ID, and create the OrderEvent.
+  const txResult = await prisma.$transaction(async (tx) => {
+    const claim = await tx.order.updateMany({
+      where: { ...where, status: "pending" },
+      data: { status: "paid", [paymentField]: paymentId },
+    });
+    if (claim.count === 1) {
+      await tx.orderEvent.create({
+        data: {
+          orderId: existing.id,
+          status: "paid",
+          note: gateway === "PhonePe" ? "Payment received (PhonePe)" : "Payment received",
+        },
+      });
+      const order = await tx.order.findUniqueOrThrow({
+        where: { id: existing.id },
+        include: { user: { select: { name: true, email: true, role: true } } },
+      });
+      return { outcome: "paid" as const, order };
+    }
+
+    const latest = await tx.order.findUnique({ where });
+    if (!latest) return { outcome: "not_found" as const, order: null };
+
+    if (latest.status === "cancelled" && !latest[paymentField]) {
+      const rec = await tx.order.updateMany({
+        where: { id: latest.id, status: "cancelled", [paymentField]: null },
+        data: { [paymentField]: paymentId },
+      });
+      if (rec.count === 1) return { outcome: "cancelled_refund_needed" as const, order: latest };
+      return { outcome: "already_paid" as const, order: latest };
+    }
+
+    const recordedId = latest[paymentField];
+    const otherPaid = latest.razorpayPaymentId || latest.phonepeTransactionId;
+    if ((recordedId && recordedId !== paymentId) || (!recordedId && otherPaid)) {
+      return { outcome: "duplicate_payment" as const, order: latest };
+    }
+
+    return { outcome: "already_paid" as const, order: latest };
+  });
+
+  if (txResult.outcome === "paid" && txResult.order) {
+    const order = txResult.order;
+    const note = gateway === "PhonePe" ? "Payment received (PhonePe)" : "Payment received";
+    await notifyOrderStatus(order, "paid", note).catch((e) => console.error("Order paid email failed", e));
+    const s = await getSettings();
+    await sendMail(s.contactEmail, `New order #${order.id.slice(-8).toUpperCase()}`, [
+      `Total: ₹${(order.total / 100).toFixed(2)}`,
+      "Open the admin panel to process it.",
+    ]);
+  } else if (txResult.outcome === "cancelled_refund_needed" && txResult.order) {
+    const s = await getSettings();
+    await sendMail(s.contactEmail, "Refund needed: paid for a cancelled order", [
+      `Order #${txResult.order.id.slice(-8).toUpperCase()} was cancelled but the customer paid (${gateway}: ${paymentId}).`,
+      `Please refund it from the ${gateway} dashboard.`,
+    ]);
+  } else if (txResult.outcome === "duplicate_payment" && txResult.order) {
+    const s = await getSettings();
+    await sendMail(s.contactEmail, `URGENT: Duplicate payment for order #${txResult.order.id.slice(-8).toUpperCase()}`, [
+      `Order #${txResult.order.id.slice(-8).toUpperCase()} is already ${txResult.order.status},`,
+      `and a second ${gateway} payment arrived (${paymentId}).`,
+      `Please review and refund the duplicate from the ${gateway} dashboard.`,
+    ]);
+  }
+
+  return txResult.outcome;
+}
+
+// Used by both the payment verify route and the Razorpay webhook. Safe to run twice.
+export async function markOrderPaid(
+  razorpayOrderId: string,
+  paymentId: string,
+  paidAmount?: number,
+  currency?: string
+) {
+  return finalizePaidOrder({
+    where: { razorpayOrderId },
+    gateway: "Razorpay",
+    paymentField: "razorpayPaymentId",
+    paymentId,
+    paidAmount,
+    currency,
+  });
 }
 
 // PhonePe equivalent of markOrderPaid. Used by both the PhonePe status route and its
 // webhook, so it is keyed on the order's own phonepeMerchantOrderId and is safe to run twice.
-export async function markOrderPaidPhonePe(merchantOrderId: string, transactionId: string) {
-  const claimed = await prisma.order.updateMany({
-    where: { phonepeMerchantOrderId: merchantOrderId, status: "pending" },
-    data: { status: "paid", phonepeTransactionId: transactionId },
+export async function markOrderPaidPhonePe(
+  merchantOrderId: string,
+  transactionId: string,
+  paidAmount?: number
+) {
+  return finalizePaidOrder({
+    where: { phonepeMerchantOrderId: merchantOrderId },
+    gateway: "PhonePe",
+    paymentField: "phonepeTransactionId",
+    paymentId: transactionId,
+    paidAmount,
   });
-
-  if (claimed.count === 0) {
-    // Paid for an order we already cancelled (for example, unpaid orders expire after an hour)
-    const o = await prisma.order.findUnique({ where: { phonepeMerchantOrderId: merchantOrderId } });
-    if (o?.status === "cancelled" && !o.phonepeTransactionId) {
-      await prisma.order.update({ where: { id: o.id }, data: { phonepeTransactionId: transactionId } });
-      const s = await getSettings();
-      await sendMail(s.contactEmail, "Refund needed: paid for a cancelled order", [
-        `Order #${o.id.slice(-8).toUpperCase()} was cancelled but the customer paid (PhonePe transaction ${transactionId}).`,
-        "Please refund it from the PhonePe dashboard.",
-      ]);
-    }
-    return;
-  }
-
-  const order = await prisma.order.findUnique({ where: { phonepeMerchantOrderId: merchantOrderId } });
-  if (!order) return;
-
-  await setOrderStatus(order.id, "paid", { note: "Payment received (PhonePe)" });
-  const s = await getSettings();
-  await sendMail(s.contactEmail, `New order #${order.id.slice(-8).toUpperCase()}`, [
-    `Total: ₹${(order.total / 100).toFixed(2)}`,
-    "Open the admin panel to process it.",
-  ]);
 }

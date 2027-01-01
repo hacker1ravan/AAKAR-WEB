@@ -21,15 +21,35 @@ export async function POST(req: Request) {
   if (!u?.totpEnabled || !u.totpSecret) return fail("Two-factor login is not on.", 409);
   if (!(await bcrypt.compare(p.data.password, u.password))) return fail("Your password is not correct");
   const code = p.data.code.trim();
-  const valid = /^\d{6}$/.test(code)
-    ? verifyTotp(decrypt(u.totpSecret), code, u.totpLastStep) !== null
-    : u.recoveryCodes.includes(hashRecovery(code));
-  if (!valid) return fail("That code is not correct");
+  const isTotp = /^\d{6}$/.test(code);
+  let step: number | null = null;
+  let recoveryHash = "";
+  let valid = false;
+  if (isTotp) {
+    try {
+      step = verifyTotp(decrypt(u.totpSecret), code, u.totpLastStep);
+      valid = step !== null;
+    } catch {
+      return fail("Two-factor configuration could not be read.", 500);
+    }
+  } else {
+    recoveryHash = hashRecovery(code);
+    valid = u.recoveryCodes.includes(recoveryHash);
+  }
+  if (!valid) {
+    await audit({ actor: me, action: "two-factor disable failed (wrong code)" });
+    return fail("That code is not correct");
+  }
 
-  await prisma.user.update({
-    where: { id: me.id },
+  const updated = await prisma.user.updateMany({
+    where: {
+      id: me.id,
+      totpEnabled: true,
+      ...(isTotp && step !== null ? { totpLastStep: { lt: step } } : { recoveryCodes: { has: recoveryHash } }),
+    },
     data: { totpEnabled: false, totpSecret: null, recoveryCodes: [], totpLastStep: 0, sessionVersion: { increment: 1 } },
   });
+  if (updated.count !== 1) return fail("Two-factor status changed. Please refresh and try again.", 409);
   await audit({ actor: me, action: "two-factor login switched off" });
   return ok();
 }

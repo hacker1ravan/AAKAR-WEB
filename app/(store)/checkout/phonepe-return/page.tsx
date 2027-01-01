@@ -11,29 +11,53 @@ function Return() {
   const params = useSearchParams();
   const { status } = useSession();
   const { clear } = useCart();
-  const [state, setState] = useState<"checking" | "paid" | "pending" | "error">("checking");
-  const done = useRef(false);
-
   const orderId = params.get("order") ?? "";
   const token = params.get("token") ?? "";
+  const [state, setState] = useState<"checking" | "paid" | "pending" | "error">(orderId ? "checking" : "error");
+  const done = useRef(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  useEffect(() => {
-    if (done.current || !orderId || status === "loading") return;
-    done.current = true;
+  const check = (isRetry = false) => {
+    if (!orderId) {
+      setState("error");
+      return;
+    }
+    if (isRetry) setState("checking");
     api("/api/payment/phonepe/status", "POST", { orderId, accessToken: token })
       .then((r) => {
         if (r.paid) {
+          try { sessionStorage.removeItem("pendingOrder"); } catch {}
           clear();
           setState("paid");
-          const dest = status === "authenticated" ? `/orders/${orderId}` : `/track/${token}`;
-          setTimeout(() => router.replace(dest), 900);
+          const dest =
+            status === "authenticated"
+              ? `/orders/${orderId}`
+              : token
+                ? `/track/${token}`
+                : "/orders";
+          timer.current = setTimeout(() => router.replace(dest), 900);
         } else {
           setState("pending");
         }
       })
       .catch(() => setState("error"));
+  };
+
+  useEffect(() => {
+    if (!orderId) {
+      setState("error");
+      return;
+    }
+    if (done.current || status === "loading") return;
+    done.current = true;
+    check(false);
+    return () => {
+      if (timer.current) clearTimeout(timer.current);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [orderId, status]);
+
+  const orderHref = status === "authenticated" ? `/orders/${orderId}` : token ? `/track/${token}` : "/orders";
 
   return (
     <main className="max-w-md mx-auto p-6 text-center space-y-4" role="status" aria-live="polite">
@@ -51,7 +75,12 @@ function Return() {
             We haven&apos;t received your payment yet. If money was deducted it will reflect shortly —
             check your order status or try again.
           </p>
-          <Link href="/checkout" className="btn btn-primary">Back to checkout</Link>
+          <div className="flex flex-wrap justify-center gap-3">
+            <button type="button" onClick={() => check(true)} className="btn btn-primary">Check again</button>
+            <Link href={orderId ? orderHref : "/checkout"} className="btn btn-outline">
+              {orderId ? "View order" : "Back to checkout"}
+            </Link>
+          </div>
         </>
       )}
       {state === "error" && (
@@ -60,7 +89,7 @@ function Return() {
           <p className="text-[var(--ink-soft)]">
             We couldn&apos;t confirm your payment right now. Please check your orders in a moment.
           </p>
-          <Link href="/orders" className="btn btn-primary">View my orders</Link>
+          <Link href={orderId ? orderHref : "/orders"} className="btn btn-primary">View my orders</Link>
         </>
       )}
     </main>

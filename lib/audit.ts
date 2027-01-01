@@ -27,7 +27,7 @@ function redact(v: unknown): unknown {
   if (v && typeof v === "object")
     return Object.fromEntries(
       Object.entries(v as Record<string, unknown>).map(([k, val]) =>
-        /pass|secret|token|code/i.test(k) ? [k, "[hidden]"] : [k, redact(val)]
+        /pass|secret|token|recoverycode|verificationcode|totp/i.test(k) ? [k, "[hidden]"] : [k, redact(val)]
       )
     );
   return v;
