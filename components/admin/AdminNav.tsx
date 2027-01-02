@@ -3,32 +3,35 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
+import type { AdminQueueCounts } from "@/lib/adminAlerts";
+
 type Item = { title: string; href: string; badge?: number };
 type Group = { label: string; items: Item[] };
 
-export default function AdminNav({ lowStock }: { lowStock: number }) {
+export default function AdminNav({ counts }: { counts: AdminQueueCounts }) {
   const path = usePathname();
   const [open, setOpen] = useState(false);
 
   const groups: Group[] = [
     { label: "Overview", items: [
       { title: "Dashboard", href: "/admin" },
+      { title: "Alerts", href: "/admin/alerts", badge: counts.alerts },
       { title: "Sales", href: "/admin/sales" },
     ] },
     { label: "Catalog", items: [
       { title: "Products", href: "/admin/products" },
       { title: "Categories", href: "/admin/categories" },
-      { title: "Low stock", href: "/admin/low-stock", badge: lowStock },
+      { title: "Low stock", href: "/admin/low-stock", badge: counts.lowStock },
     ] },
     { label: "Orders", items: [
-      { title: "Orders", href: "/admin/orders" },
-      { title: "Returns", href: "/admin/returns" },
+      { title: "Orders", href: "/admin/orders", badge: counts.toShip },
+      { title: "Returns", href: "/admin/returns", badge: counts.returnsPending },
       { title: "Customers", href: "/admin/customers" },
     ] },
     { label: "Marketing", items: [
       { title: "Coupons", href: "/admin/coupons" },
       { title: "Banners", href: "/admin/banners" },
-      { title: "Reviews", href: "/admin/reviews" },
+      { title: "Reviews", href: "/admin/reviews", badge: counts.reviewsPending },
     ] },
     { label: "Content", items: [
       { title: "Pages", href: "/admin/pages" },
@@ -36,6 +39,7 @@ export default function AdminNav({ lowStock }: { lowStock: number }) {
     { label: "System", items: [
       { title: "Settings", href: "/admin/settings" },
       { title: "Activity", href: "/admin/activity" },
+      { title: "Backups", href: "/admin/backups" },
       { title: "Security", href: "/admin/security" },
     ] },
   ];
