@@ -1,9 +1,10 @@
 import type { Prisma } from "@prisma/client";
-import { prisma } from "@/lib/prisma";
+import { prismaRead } from "@/lib/prisma";
 import { getCategoriesCached } from "@/lib/catalog";
 import ProductCard from "@/components/ProductCard";
 import ProductsFilterForm from "@/components/ProductsFilterForm";
 import { ButtonLink } from "@/components/ui/Button";
+import EmptyState from "@/components/ui/EmptyState";
 
 type SP = Record<string, string | undefined>;
 const SIZES = ["XS", "S", "M", "L", "XL", "XXL"];
@@ -55,16 +56,17 @@ export default async function Products({ searchParams }: { searchParams: Promise
   const orderBy: Prisma.ProductOrderByWithRelationInput =
     sp.sort === "price_asc" ? { price: "asc" } : sp.sort === "price_desc" ? { price: "desc" } : { createdAt: "desc" };
 
+  const db = prismaRead();
   const requestedPage = Math.max(1, Math.floor(Number(sp.page)) || 1);
   let total: number;
   let page: number;
   let pages: number;
-  let products: Awaited<ReturnType<typeof prisma.product.findMany>>;
+  let products: Awaited<ReturnType<typeof db.product.findMany>>;
 
   if (requestedPage === 1) {
     const [t, rows] = await Promise.all([
-      prisma.product.count({ where }),
-      prisma.product.findMany({
+      db.product.count({ where }),
+      db.product.findMany({
         where,
         orderBy: [orderBy, { id: "asc" }],
         include: { variants: { select: { id: true, stock: true } } },
@@ -76,10 +78,10 @@ export default async function Products({ searchParams }: { searchParams: Promise
     page = 1;
     products = rows;
   } else {
-    total = await prisma.product.count({ where });
+    total = await db.product.count({ where });
     pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
     page = Math.min(requestedPage, pages);
-    products = await prisma.product.findMany({
+    products = await db.product.findMany({
       where,
       orderBy: [orderBy, { id: "asc" }],
       include: { variants: { select: { id: true, stock: true } } },
@@ -89,17 +91,27 @@ export default async function Products({ searchParams }: { searchParams: Promise
   }
 
   return (
-    <main className="max-w-6xl mx-auto p-4">
+    <main className="container-x py-6">
       <ProductsFilterForm initial={sp} categories={activeCats} sizes={SIZES} />
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         {products.map((p, idx) => <ProductCard key={p.id} p={p} priority={idx < 4} />)}
       </div>
-      {!products.length && <p className="text-center py-12">No products found. Try removing a filter.</p>}
+      {!products.length && (
+        <div className="py-6">
+          <EmptyState
+            icon="search"
+            title="No products found"
+            description="Try removing a filter or searching with another keyword."
+            actionLabel="Clear all filters"
+            actionHref="/products"
+          />
+        </div>
+      )}
 
       {pages > 1 && (
         <nav className="flex items-center justify-center gap-4 mt-8 text-sm" aria-label="Pages">
           {page > 1 ? <ButtonLink href={pageHref(sp, page - 1)} variant="outline" size="sm">Previous</ButtonLink> : <span className="btn btn-outline btn-sm opacity-40 pointer-events-none">Previous</span>}
-          <span className="text-[var(--ink-soft)]">Page {page} of {pages} ({total} products)</span>
+          <span className="text-[var(--ink-soft)] tabular-nums">Page {page} of {pages} ({total} products)</span>
           {page < pages ? <ButtonLink href={pageHref(sp, page + 1)} variant="outline" size="sm">Next</ButtonLink> : <span className="btn btn-outline btn-sm opacity-40 pointer-events-none">Next</span>}
         </nav>
       )}

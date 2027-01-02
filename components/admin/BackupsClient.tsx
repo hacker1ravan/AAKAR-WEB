@@ -1,9 +1,24 @@
 "use client";
 import { useEffect, useState } from "react";
 import { api } from "@/lib/fetcher";
+import { fmtDateTime } from "@/lib/format";
 import { FormMessage, Section } from "@/components/ui/fields";
 
 type Counts = Record<string, number>;
+
+type AutoBackupHistory = {
+  history: Array<{
+    id: string;
+    createdAt: string;
+    scope: string;
+    trigger?: string;
+    checksumSha256?: string;
+    compressedBytes?: number;
+    uploadedToWebhook?: boolean;
+    storedInRedis?: boolean;
+  }>;
+  latestRedisMeta: { exportedAt?: string; checksumSha256?: string; compressedBytes?: number } | null;
+};
 
 type BackupSummary = {
   fileName: string;
@@ -41,6 +56,10 @@ function fmtBytes(n: number) {
 
 export default function BackupsClient() {
   const [counts, setCounts] = useState<Counts | null>(null);
+  const [auto, setAuto] = useState<AutoBackupHistory | null>(null);
+  const [autoBusy, setAutoBusy] = useState(false);
+  const [autoMsg, setAutoMsg] = useState("");
+  const [autoStatus, setAutoStatus] = useState<"" | "ok" | "error">("");
   const [maxBytes, setMaxBytes] = useState<number>(25 * 1024 * 1024);
   const [loadErr, setLoadErr] = useState("");
 
@@ -62,13 +81,38 @@ export default function BackupsClient() {
   const [restoreStatus, setRestoreStatus] = useState<"" | "ok" | "error">("");
 
   const loadCounts = () =>
-    api<{ counts: Counts; maxBytes: number }>("/api/admin/backup")
+    api<{ counts: Counts; maxBytes: number; automated?: AutoBackupHistory }>("/api/admin/backup")
       .then((d) => {
         setCounts(d.counts);
         setMaxBytes(d.maxBytes);
+        if (d.automated) setAuto(d.automated);
         setLoadErr("");
       })
       .catch((e: unknown) => setLoadErr(e instanceof Error ? e.message : "Could not load database summary"));
+
+  const triggerAutomatedBackup = async () => {
+    setAutoBusy(true);
+    setAutoMsg("");
+    setAutoStatus("");
+    try {
+      const res = await api<{ ok: boolean; summary: { checksumSha256: string; compressedBytes: number } }>(
+        "/api/admin/backup",
+        "POST",
+        { action: "automated", scope: "full" },
+        { timeoutMs: 28_000 }
+      );
+      await loadCounts();
+      setAutoMsg(
+        `Automated snapshot stored (${fmtBytes(res.summary.compressedBytes)} gzip · SHA-256 ${res.summary.checksumSha256.slice(0, 12)}).`
+      );
+      setAutoStatus("ok");
+    } catch (e: unknown) {
+      setAutoMsg(e instanceof Error ? e.message : "Automated snapshot failed");
+      setAutoStatus("error");
+    } finally {
+      setAutoBusy(false);
+    }
+  };
 
   useEffect(() => {
     loadCounts();
@@ -213,13 +257,57 @@ export default function BackupsClient() {
             {LABELS.map(([key, label]) => (
               <div key={key} className="rounded-[var(--radius-sm)] border border-[var(--line)] p-2.5">
                 <p className="text-xs text-[var(--ink-soft)]">{label}</p>
-                <p className="font-serif text-xl font-semibold">{counts[key] ?? 0}</p>
+                <p className="font-serif text-xl font-semibold tabular-nums">{counts[key] ?? 0}</p>
               </div>
             ))}
           </div>
         ) : !loadErr ? (
-          <p className="text-sm text-[var(--ink-soft)]">Loading database summary...</p>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5" aria-busy="true" aria-live="polite">
+            {Array.from({ length: 8 }).map((_, i) => (
+              <div key={i} className="rounded-[var(--radius-sm)] border border-[var(--line)] p-2.5 space-y-1.5">
+                <div className="skeleton h-3 w-20" />
+                <div className="skeleton h-6 w-12" />
+              </div>
+            ))}
+          </div>
         ) : null}
+      </section>
+
+      {/* Automated Scheduled Backups + Rollback Protection */}
+      <section className="surface p-4 md:p-5 space-y-3">
+        <div className="flex flex-wrap justify-between items-center gap-2">
+          <div>
+            <h2 className="font-serif text-lg font-semibold">Automated Scheduled Backups</h2>
+            <p className="text-xs text-[var(--ink-soft)]">
+              Daily automated snapshots run via <code>/api/cron/backup</code> + <code>.github/workflows/backup.yml</code>. Destructive replace restores automatically capture a rollback snapshot first.
+            </p>
+          </div>
+          <button type="button" className="btn btn-dark btn-sm" disabled={autoBusy} onClick={triggerAutomatedBackup}>
+            {autoBusy ? "Snapshotting..." : "Run snapshot now"}
+          </button>
+        </div>
+        <FormMessage msg={autoMsg} status={autoStatus} />
+        {auto?.latestRedisMeta && (
+          <p className="text-xs text-[var(--ink-soft)]">
+            Latest Redis ring snapshot: <b>{auto.latestRedisMeta.exportedAt ? fmtDateTime(auto.latestRedisMeta.exportedAt) : "-"}</b>{" "}
+            ({auto.latestRedisMeta.compressedBytes ? fmtBytes(auto.latestRedisMeta.compressedBytes) : "-"} gzip · SHA-256{" "}
+            <code>{auto.latestRedisMeta.checksumSha256?.slice(0, 12) ?? "-"}</code>)
+          </p>
+        )}
+        {auto && auto.history.length > 0 ? (
+          <div className="grid gap-1.5 text-xs">
+            {auto.history.slice(0, 4).map((h) => (
+              <div key={h.id} className="flex flex-wrap justify-between gap-2 rounded-[var(--radius-sm)] border border-[var(--line)] px-3 py-2">
+                <span>{fmtDateTime(h.createdAt)} · <b>{h.scope}</b> ({h.trigger ?? "cron"})</span>
+                <span className="font-mono text-[var(--ink-soft)]">
+                  {h.compressedBytes ? fmtBytes(h.compressedBytes) : ""} · {h.checksumSha256 ?? ""}
+                </span>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="text-xs text-[var(--ink-soft)]">No automated snapshots recorded yet. Click &ldquo;Run snapshot now&rdquo; or configure <code>CRON_SECRET</code>.</p>
+        )}
       </section>
 
       {/* Download Backup + Restore Grid */}

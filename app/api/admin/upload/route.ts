@@ -3,6 +3,10 @@ import { adminRoute, ok, fail } from "@/lib/api";
 import { audit } from "@/lib/audit";
 import { clientIp, rateLimit } from "@/lib/rateLimit";
 import { cleanSingleLine } from "@/lib/sanitize";
+import { withCircuitBreaker } from "@/lib/circuitBreaker";
+import { withSpan } from "@/lib/telemetry";
+
+export const maxDuration = 30;
 
 type ImgKind = "jpeg" | "png" | "webp" | "gif" | "avif";
 
@@ -111,25 +115,35 @@ export const POST = adminRoute(async (req, { session }) => {
   }
 
   const convertToWebp = detectedKind !== "gif";
-  const uploaded = await new Promise<{ url: string; publicId: string }>((resolve, reject) => {
-    cloudinary.uploader
-      .upload_stream(
-        // Scale down oversized originals and convert static raster photos to WebP on upload.
-        // resource_type:"image" + allowed_formats makes Cloudinary reject SVG/non-raster payloads.
-        {
-          folder: "clothing-store",
-          resource_type: "image",
-          allowed_formats: ["jpg", "jpeg", "png", "webp", "gif", "avif"],
-          ...(convertToWebp ? { format: "webp" } : {}),
-          overwrite: false,
-          unique_filename: true,
-          transformation: [{ width: 2000, height: 2000, crop: "limit", quality: "auto:good" }],
-        },
-        (err, result) =>
-          err || !result ? reject(err) : resolve({ url: result.secure_url, publicId: result.public_id })
+  const uploaded = await withSpan(
+    "cloudinary.upload",
+    { kind: "CLIENT", attributes: { "net.peer.name": "api.cloudinary.com", bytes: file.size } },
+    () =>
+      withCircuitBreaker(
+        "cloudinary",
+        () =>
+          new Promise<{ url: string; publicId: string }>((resolve, reject) => {
+            cloudinary.uploader
+              .upload_stream(
+                // Scale down oversized originals and convert static raster photos to WebP on upload.
+                // resource_type:"image" + allowed_formats makes Cloudinary reject SVG/non-raster payloads.
+                {
+                  folder: "clothing-store",
+                  resource_type: "image",
+                  allowed_formats: ["jpg", "jpeg", "png", "webp", "gif", "avif"],
+                  ...(convertToWebp ? { format: "webp" } : {}),
+                  overwrite: false,
+                  unique_filename: true,
+                  transformation: [{ width: 2000, height: 2000, crop: "limit", quality: "auto:good" }],
+                },
+                (err, result) =>
+                  err || !result ? reject(err || new Error("Cloudinary upload failed")) : resolve({ url: result.secure_url, publicId: result.public_id })
+              )
+              .end(buffer);
+          }),
+        { failureThreshold: 5, cooldownMs: 30_000, timeoutMs: 20_000 }
       )
-      .end(buffer);
-  });
+  );
 
   await audit({
     actor: session.user as any,

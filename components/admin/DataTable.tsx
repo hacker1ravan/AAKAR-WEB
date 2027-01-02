@@ -1,12 +1,24 @@
+import { TableSkeleton } from "../ui/Skeleton";
+
 export type Col<T> = { header: string; render: (row: T) => React.ReactNode };
 
 export function DataTable<T extends { id: string }>({
-  rows, cols, actions,
+  rows,
+  cols,
+  actions,
+  loading = false,
+  emptyMessage = "Nothing here yet",
 }: {
   rows: T[];
   cols: Col<T>[];
   actions?: (row: T) => React.ReactNode;
+  loading?: boolean;
+  emptyMessage?: string;
 }) {
+  if (loading && !rows.length) {
+    return <TableSkeleton rows={5} cols={cols.length + (actions ? 1 : 0)} />;
+  }
+
   return (
     <div className="table-wrap">
       <table className="table">
@@ -24,7 +36,11 @@ export function DataTable<T extends { id: string }>({
             </tr>
           ))}
           {!rows.length && (
-            <tr><td className="p-6 text-center text-[var(--ink-soft)]" colSpan={cols.length + (actions ? 1 : 0)}>Nothing here yet</td></tr>
+            <tr>
+              <td className="p-8 text-center text-sm text-[var(--ink-soft)]" colSpan={cols.length + (actions ? 1 : 0)}>
+                {emptyMessage}
+              </td>
+            </tr>
           )}
         </tbody>
       </table>

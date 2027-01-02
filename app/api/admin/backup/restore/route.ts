@@ -1,17 +1,22 @@
+import { NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { fail, ok } from "@/lib/api";
 import { audit } from "@/lib/audit";
-import { backupPayloadSchema, MAX_BACKUP_BYTES, restoreBackupPayload } from "@/lib/backup";
+import { backupPayloadSchema, createBackupPayload, MAX_BACKUP_BYTES, restoreBackupPayload } from "@/lib/backup";
 import { revalidateCatalog } from "@/lib/catalog";
 import { revalidatePage } from "@/lib/pages";
 import { prisma } from "@/lib/prisma";
 import { clientIp, rateLimit } from "@/lib/rateLimit";
 import { requireAdmin } from "@/lib/requireAdmin";
+import { withRollback } from "@/lib/resilience";
 import { revalidateSettings } from "@/lib/settings";
 import { verifyPassword } from "@/lib/password";
+import { logger } from "@/lib/logger";
+import { withTimeout } from "@/lib/timeout";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 30;
 
 const restoreRequestSchema = z.object({
   password: z.string().min(1).max(200),
@@ -73,15 +78,42 @@ export async function POST(req: Request) {
     return fail("Full database replace mode requires a full backup snapshot.", 400);
   }
 
-  try {
-    const result = await restoreBackupPayload(prisma, backupCheck.data, reqCheck.data.mode);
-
+  const revalidateAllCaches = (slugs: string[]) => {
     revalidateSettings();
     revalidateCatalog({ products: true, categories: true, banners: true });
-    for (const page of backupCheck.data.data.pages) {
-      revalidatePage(page.slug);
-    }
+    for (const slug of slugs) revalidatePage(slug);
     revalidatePath("/", "layout");
+  };
+
+  try {
+    // Take an automated pre-restore safety snapshot when running destructive full replace,
+    // and attach a compensating rollback handler so post-restore failures automatically revert.
+    const result = await withRollback("database-restore", async (rollback) => {
+      const preSnapshot =
+        reqCheck.data.mode === "replace"
+          ? await withTimeout(createBackupPayload(prisma, "full"), 15_000, "Pre-restore safety snapshot")
+          : null;
+
+      if (preSnapshot) {
+        rollback.add("revert-to-pre-restore-snapshot", async () => {
+          const parsedSafety = backupPayloadSchema.parse(preSnapshot);
+          await restoreBackupPayload(prisma, parsedSafety, "replace");
+          revalidateAllCaches(parsedSafety.data.pages.map((p) => p.slug));
+        });
+      }
+
+      const out = await withTimeout(
+        restoreBackupPayload(prisma, backupCheck.data, reqCheck.data.mode),
+        28_000,
+        "Database restore"
+      );
+
+      // Post-restore sanity verification: ensure core tables are queryable and not wiped inconsistently
+      await prisma.siteSettings.findFirst({ select: { id: true } });
+
+      revalidateAllCaches(backupCheck.data.data.pages.map((p) => p.slug));
+      return { ...out, rollbackGuardActive: Boolean(preSnapshot) };
+    });
 
     await audit({
       actor: user,
@@ -93,12 +125,16 @@ export async function POST(req: Request) {
 
     return ok(result);
   } catch (e: unknown) {
+    logger.error("Database restore failed", { error: e, mode: reqCheck.data.mode });
     const code = typeof e === "object" && e !== null && "code" in e ? String((e as { code?: unknown }).code) : "";
     if (code === "P2002" || code === "P2003") {
       return fail(
         "Database record conflict during merge restore (duplicate email/slug/invoice or missing parent record). Use 'replace' mode with a full backup on clean recovery.",
         409
       );
+    }
+    if (e instanceof Error && e.name === "TimeoutError") {
+      return NextResponse.json({ error: "Restore timed out. Run CLI restore for very large datasets." }, { status: 504 });
     }
     throw e;
   }

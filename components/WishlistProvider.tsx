@@ -40,10 +40,20 @@ export function WishlistProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
+    const wasSaved = ids.has(id);
     pendingRef.current.add(id);
     setPendingIds(new Set(pendingRef.current));
+
+    // Optimistic UI: reflect saved state immediately while request persists in background.
+    setIds((prev) => {
+      const n = new Set(prev);
+      if (wasSaved) n.delete(id);
+      else n.add(id);
+      return n;
+    });
+
     try {
-      const r = await api("/api/wishlist", "POST", { productId: id });
+      const r = await api<{ saved: boolean }>("/api/wishlist", "POST", { productId: id });
       setIds((prev) => {
         const n = new Set(prev);
         if (r.saved) n.add(id);
@@ -51,7 +61,13 @@ export function WishlistProvider({ children }: { children: React.ReactNode }) {
         return n;
       });
     } catch {
-      // ignore transient error
+      // Roll back optimistic state cleanly on network/server failure.
+      setIds((prev) => {
+        const n = new Set(prev);
+        if (wasSaved) n.add(id);
+        else n.delete(id);
+        return n;
+      });
     } finally {
       pendingRef.current.delete(id);
       setPendingIds(new Set(pendingRef.current));

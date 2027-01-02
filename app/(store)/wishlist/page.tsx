@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { getCategoriesCached } from "@/lib/catalog";
 import ProductCard from "@/components/ProductCard";
 import { ButtonLink } from "@/components/ui/Button";
+import EmptyState from "@/components/ui/EmptyState";
 
 export const metadata = { title: "Wishlist" };
 const PAGE_SIZE = 12;
@@ -45,16 +46,24 @@ export default async function Wishlist({ searchParams }: { searchParams: Promise
   const list = rows.map((r) => byId.get(r.productId)).filter(Boolean) as typeof products;
 
   return (
-    <main className="max-w-6xl mx-auto p-4">
-      <h1 className="font-serif text-3xl font-semibold tracking-tight mb-4">My wishlist</h1>
+    <main className="container-x py-6 space-y-5">
+      <h1 className="font-serif text-3xl font-semibold tracking-tight">My wishlist{total > 0 ? ` (${total})` : ""}</h1>
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         {list.map((p, idx) => <ProductCard key={p.id} p={p} priority={idx < 4} />)}
       </div>
-      {!list.length && <p className="text-center py-12">Nothing saved yet. Tap the heart on any product.</p>}
+      {!list.length && (
+        <EmptyState
+          icon="heart"
+          title="Your wishlist is empty"
+          description="Tap the heart icon on any product to save pieces you love for later."
+          actionLabel="Explore products"
+          actionHref="/products"
+        />
+      )}
       {pages > 1 && (
         <nav className="flex items-center justify-center gap-4 mt-8 text-sm" aria-label="Wishlist pages">
           {page > 1 ? <ButtonLink href={`/wishlist?page=${page - 1}`} variant="outline" size="sm">Previous</ButtonLink> : <span className="btn btn-outline btn-sm opacity-40 pointer-events-none">Previous</span>}
-          <span className="text-[var(--ink-soft)]">Page {page} of {pages}</span>
+          <span className="text-[var(--ink-soft)] tabular-nums">Page {page} of {pages}</span>
           {page < pages ? <ButtonLink href={`/wishlist?page=${page + 1}`} variant="outline" size="sm">Next</ButtonLink> : <span className="btn btn-outline btn-sm opacity-40 pointer-events-none">Next</span>}
         </nav>
       )}

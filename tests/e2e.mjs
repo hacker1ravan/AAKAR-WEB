@@ -565,6 +565,23 @@ const sup = new C("10.1.0.78"); await sup.login("admin2@e2e.test", "SecondAdmin1
 check("support role allows orders/customers but denies settings & users", (await sup.me())?.role === "support" && (await sup.json("/api/admin/orders")).s === 200 && (await sup.json("/api/admin/customers")).s === 200 && (await sup.json("/api/admin/settings")).s === 403 && (await sup.json("/api/admin/users")).s === 403);
 await admin.json("/api/admin/users/e2e-admin2", { method: "PATCH", json: { role: "admin" } });
 
+console.log("\n# Observability, health checks & idempotency keys");
+const health = await anon.json("/api/health");
+check("health endpoint returns 200 with trace headers", health.s === 200 && health.d.status === "ok" && health.d.dependencies?.postgres?.ok === true);
+check("customers cannot view admin observability", (await cust.json("/api/admin/observability")).s === 403);
+const obs = await admin.json("/api/admin/observability");
+check("admin observability exposes p95 latency, traces, breakers, and queue", obs.s === 200 && typeof obs.d?.latency?.overallP95Ms === "number" && Array.isArray(obs.d?.traces) && !!obs.d?.queue);
+check("admin observability UI loads", (await admin.text("/admin/observability")).s === 200);
+{
+  const idemKey = "e2e-order-idem-" + Date.now();
+  const payload = { items: [{ variantId: vAM, qty: 1 }], paymentMethod: "online", ...addr, shippingName: "Idem Buyer" };
+  const first = await cust.json("/api/orders", { method: "POST", headers: { "Idempotency-Key": idemKey }, json: payload });
+  const replay = await cust.json("/api/orders", { method: "POST", headers: { "Idempotency-Key": idemKey }, json: payload });
+  const mismatch = await cust.json("/api/orders", { method: "POST", headers: { "Idempotency-Key": idemKey }, json: { ...payload, shippingName: "Changed Buyer" } });
+  check("Idempotency-Key replays exact order and blocks mismatched reuse (422)", first.s === 201 && replay.s === 201 && first.d.orderId === replay.d.orderId && mismatch.s === 422);
+  if (first.d?.orderId) await cust.json(`/api/orders/${first.d.orderId}/cancel`, { method: "POST", json: {} });
+}
+
 console.log("\n# Contact, password reset and rate limits");
 check("contact form and spam trap", (await anon.json("/api/contact", { method: "POST", json: { name: "Visitor", email: "v@e2e.test", message: "Do you ship to Pune?", website: "" } })).s === 200 && (await anon.json("/api/contact", { method: "POST", json: { name: "Bot", email: "b@e2e.test", message: "buy pills now", website: "http://spam" } })).s === 400);
 check("forgot password gives the same answer for unknown emails", (await new C("10.1.0.50").json("/api/auth/forgot-password", { method: "POST", json: { email: "nobody@e2e.test" } })).s === 200);

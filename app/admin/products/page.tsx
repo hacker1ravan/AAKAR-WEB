@@ -82,8 +82,21 @@ export default function AdminProducts() {
     load(1, { q: debouncedQ, cat, hiddenOnly });
   }, [debouncedQ]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const patch = (p: any, body: object, okMsg: string) =>
-    run(async () => { await api(`/api/products/${p.id}`, "PATCH", body); await load(); }, okMsg);
+  const patch = (p: any, body: Record<string, unknown>, okMsg: string) => {
+    const prev = data;
+    setData((cur) =>
+      cur ? { ...cur, products: cur.products.map((row) => (row.id === p.id ? { ...row, ...body } : row)) } : cur
+    );
+    run(async () => {
+      try {
+        await api(`/api/products/${p.id}`, "PATCH", body);
+        await load();
+      } catch (e) {
+        setData(prev);
+        throw e;
+      }
+    }, okMsg);
+  };
 
   return (
     <div className="p-4 md:p-6 space-y-4 max-w-6xl mx-auto">
@@ -109,6 +122,8 @@ export default function AdminProducts() {
       {err && <p className="text-sm text-[var(--danger)]">{err}</p>}
 
       <DataTable
+        loading={!data && !err}
+        emptyMessage="No matching products found"
         rows={data?.products ?? []}
         cols={[
           { header: "", render: (p) => <img src={cld(p.images[0], 96)} alt="" loading="lazy" decoding="async" className="h-12 w-10 object-cover rounded" /> },

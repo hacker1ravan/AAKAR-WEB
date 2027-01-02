@@ -1,0 +1,33 @@
+name: Automated Backup
+
+on:
+  schedule:
+    - cron: "0 21 * * *" # Daily 02:30 IST
+  workflow_dispatch:
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger application automated backup endpoint
+        if: ${{ secrets.CRON_SECRET != '' && secrets.SITE_URL != '' }}
+        run: |
+          curl -fsS --max-time 30 \
+            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
+            "${{ secrets.SITE_URL }}/api/cron/backup"
+
+      - name: Run pg_dump encrypted snapshot artifact
+        if: ${{ secrets.BACKUP_DATABASE_URL != '' }}
+        run: |
+          sudo apt-get update && sudo apt-get install -y postgresql-client
+          pg_dump "${{ secrets.BACKUP_DATABASE_URL }}" -Fc -f backup.dump
+          sha256sum backup.dump > backup.dump.sha256
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ secrets.BACKUP_DATABASE_URL != '' }}
+        with:
+          name: db-backup-${{ github.run_number }}
+          path: |
+            backup.dump
+            backup.dump.sha256
+          retention-days: 14

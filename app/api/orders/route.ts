@@ -16,6 +16,11 @@ import { verifyCaptcha } from "@/lib/captcha";
 import { cleanSingleLine, stripControlChars } from "@/lib/sanitize";
 import { revalidateCatalog } from "@/lib/catalog";
 import { hashPassword } from "@/lib/password";
+import { withApiHandler } from "@/lib/apiHandler";
+import { enqueueJob } from "@/lib/jobQueue";
+import { getLogContext } from "@/lib/logger";
+
+export const maxDuration = 25;
 
 const schema = z.object({
   items: z.array(z.object({ variantId: z.string().min(1), qty: z.number().int().min(1).max(10) })).min(1).max(50),
@@ -31,7 +36,7 @@ const schema = z.object({
   captchaToken: z.string().optional(),
 });
 
-export async function POST(req: Request) {
+export const POST = withApiHandler(async (req: Request) => {
   const session = await requireUser();
 
   const p = schema.safeParse(await req.json().catch(() => null));
@@ -230,11 +235,16 @@ export async function POST(req: Request) {
       }
     }
 
-    await alertLowStock(crossed);
+    if (crossed.length) {
+      await enqueueJob("low_stock_alert", { variantIds: crossed }, { traceId: getLogContext().traceId }).catch(() =>
+        alertLowStock(crossed)
+      );
+    }
     return ok({ orderId: order.id, accessToken: order.accessToken }, 201);
   } catch (e) {
     if (e instanceof UserError) return fail(e.message, 409);
+    if (e instanceof Error && (e.name === "TimeoutError" || e.name === "CircuitOpenError")) throw e;
     await reportError(e, "POST /api/orders");
     return fail("Could not place order", 500);
   }
-}
+}, { timeoutMs: 18_000, idempotent: true, routeLabel: "/api/orders" });

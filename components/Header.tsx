@@ -15,7 +15,7 @@ export default async function Header() {
       <div className="container-x flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3.5">
         <Link href="/" className="shrink-0 font-serif text-2xl font-semibold tracking-tight">
           {s.logoUrl ? (
-            <img src={cld(s.logoUrl, 320)} alt={s.siteName} decoding="async" fetchPriority="high" className="h-9 w-auto" />
+            <img src={cld(s.logoUrl, 320)} alt={s.siteName} width={160} height={36} decoding="async" fetchPriority="high" className="h-9 w-auto" />
           ) : (
             s.siteName
           )}

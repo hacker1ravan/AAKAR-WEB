@@ -6,6 +6,8 @@ import { invoicePdf } from "./invoicePdf";
 import { orderSummaryHtml, reviewPromptHtml } from "./emailTemplates";
 import { renderOrderEmail } from "./orderEmail";
 import { revalidateCatalog } from "./catalog";
+import { enqueueJob } from "./jobQueue";
+import { getLogContext, logger } from "./logger";
 
 // Errors safe to show to the admin
 export class OrderError extends Error {}
@@ -135,6 +137,45 @@ export async function setOrderStatus(orderId: string, status: string, o: Opts = 
 }
 
 async function notifyOrderStatus(
+  order: {
+    id: string;
+    accessToken: string;
+    courier: string;
+    trackingNumber: string;
+    trackingUrl: string;
+    user: { name: string | null; email: string; role: string };
+  },
+  status: string,
+  note: string
+) {
+  if (process.env.E2E_MAIL_LOG) {
+    await executeOrderStatusNotify(order, status, note);
+    return;
+  }
+  try {
+    await enqueueJob(
+      "order_status_notify",
+      {
+        order: {
+          id: order.id,
+          accessToken: order.accessToken,
+          courier: order.courier,
+          trackingNumber: order.trackingNumber,
+          trackingUrl: order.trackingUrl,
+          user: { name: order.user.name, email: order.user.email, role: order.user.role },
+        },
+        status,
+        note,
+      },
+      { traceId: getLogContext().traceId }
+    );
+  } catch (e) {
+    logger.warn("Failed to enqueue order status notification; running inline fallback", { orderId: order.id, error: e });
+    await executeOrderStatusNotify(order, status, note);
+  }
+}
+
+export async function executeOrderStatusNotify(
   order: {
     id: string;
     accessToken: string;

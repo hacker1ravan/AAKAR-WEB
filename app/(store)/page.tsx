@@ -5,6 +5,7 @@ import ProductCard from "@/components/ProductCard";
 import BannerSlider from "@/components/BannerSlider";
 import HeroEditorial from "@/components/HeroEditorial";
 import Photo from "@/components/Photo";
+import EmptyState from "@/components/ui/EmptyState";
 
 export default async function Home() {
   const now = new Date();
@@ -60,6 +61,7 @@ export default async function Home() {
                       src={c.imageUrl}
                       alt={c.name}
                       width={500}
+                      height={500}
                       sizes="(min-width: 768px) 25vw, 50vw"
                       className="h-full w-full object-cover transition duration-500 ease-out group-hover:scale-105"
                     />
@@ -80,7 +82,13 @@ export default async function Home() {
           {products.map((p) => <ProductCard key={p.id} p={p} />)}
         </div>
         {!products.length && (
-          <p className="py-16 text-center text-[var(--muted)]">Products will appear here once you add them in the admin panel.</p>
+          <EmptyState
+            icon="bag"
+            title="New arrivals coming soon"
+            description="Products will appear here once added in the admin catalog."
+            actionLabel="View catalog"
+            actionHref="/products"
+          />
         )}
       </section>
     </main>

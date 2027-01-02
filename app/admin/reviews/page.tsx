@@ -22,8 +22,21 @@ export default function AdminReviews() {
   };
   useEffect(() => { load(1, ""); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const set = (id: string, s: string) =>
-    run(async () => { await api(`/api/admin/reviews/${id}`, "PUT", { status: s }); await load(); }, `Marked ${s}`);
+  const set = (id: string, s: string) => {
+    const prev = data;
+    setData((cur) =>
+      cur ? { ...cur, reviews: cur.reviews.map((r) => (r.id === id ? { ...r, status: s } : r)) } : cur
+    );
+    run(async () => {
+      try {
+        await api(`/api/admin/reviews/${id}`, "PUT", { status: s });
+        await load();
+      } catch (e) {
+        setData(prev);
+        throw e;
+      }
+    }, `Marked ${s}`);
+  };
 
   return (
     <div className="p-4 md:p-6 space-y-4 max-w-6xl mx-auto">
@@ -37,6 +50,8 @@ export default function AdminReviews() {
       <FormMessage msg={msg} status={actionStatus} />
       {err && <p className="text-sm text-[var(--danger)]">{err}</p>}
       <DataTable
+        loading={!data && !err}
+        emptyMessage="No reviews matching this filter"
         rows={data?.reviews ?? []}
         cols={[
           { header: "Product", render: (r) => r.product.name },
@@ -50,8 +65,18 @@ export default function AdminReviews() {
             {r.status !== "approved" && <button className="btn btn-link btn-sm" disabled={loading} onClick={() => set(r.id, "approved")}>Approve</button>}
             {r.status !== "rejected" && <button className="btn btn-link btn-sm" disabled={loading} onClick={() => set(r.id, "rejected")}>Reject</button>}
             <button className="btn btn-danger btn-sm" disabled={loading} onClick={() => {
-              if (confirm("Delete this review?"))
-                run(async () => { await api(`/api/admin/reviews/${r.id}`, "DELETE"); await load(); }, "Deleted");
+              if (!confirm("Delete this review?")) return;
+              const prev = data;
+              setData((cur) => cur ? { ...cur, reviews: cur.reviews.filter((x) => x.id !== r.id) } : cur);
+              run(async () => {
+                try {
+                  await api(`/api/admin/reviews/${r.id}`, "DELETE");
+                  await load();
+                } catch (e) {
+                  setData(prev);
+                  throw e;
+                }
+              }, "Deleted");
             }}>Delete</button>
           </>
         )}

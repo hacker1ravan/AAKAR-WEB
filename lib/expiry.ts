@@ -1,5 +1,8 @@
+import crypto from "node:crypto";
 import { prisma } from "./prisma";
 import { setOrderStatus } from "./orders";
+import { isRedisConfigured, redisLock } from "./redis";
+import { logger } from "./logger";
 
 // Unpaid online orders hold stock. After this long they are cancelled and the stock goes back on sale.
 const HOLD_MINUTES = 60;
@@ -32,16 +35,41 @@ export async function cleanupOldData() {
   ]);
 }
 
-// Runs on its own as people use the store, so unpaid orders are released even before a scheduler is set up.
-// At most once every 5 minutes per server; the work is a single small query when nothing is due.
-let last = 0, lastCleanup = 0;
-export async function maybeExpireStaleOrders() {
-  if (Date.now() - last < 5 * 60_000) return;
-  last = Date.now();
+// Distributed cooldown lease (Redis NX + atomic PostgreSQL RateLimit row fallback) so servers remain 100% stateless.
+async function acquireStatelessLease(key: string, ttlSec: number): Promise<boolean> {
+  if (isRedisConfigured()) {
+    const acquired = await redisLock(`lease:${key}`, crypto.randomUUID(), ttlSec);
+    if (acquired !== null) return acquired;
+  }
+
   try {
+    const now = new Date();
+    const until = new Date(now.getTime() + ttlSec * 1000);
+    const dbKey = `lease:${key}`;
+    const rows = await prisma.$queryRaw<{ key: string }[]>`
+      INSERT INTO "RateLimit" ("key", "count", "resetAt")
+      VALUES (${dbKey}, 1, ${until})
+      ON CONFLICT ("key") DO UPDATE SET
+        "resetAt" = ${until},
+        "count" = "RateLimit"."count" + 1
+      WHERE "RateLimit"."resetAt" < ${now}
+      RETURNING "key"
+    `;
+    return rows.length === 1;
+  } catch {
+    return false;
+  }
+}
+
+// Coordinates stale order expiry across horizontally scaled instances without local memory state.
+export async function maybeExpireStaleOrders() {
+  try {
+    if (!(await acquireStatelessLease("expire-orders", 300))) return;
     await expireStaleOrders();
-    if (Date.now() - lastCleanup > 6 * 3600_000) { lastCleanup = Date.now(); await cleanupOldData(); }
+    if (await acquireStatelessLease("cleanup-data", 6 * 3600)) {
+      await cleanupOldData();
+    }
   } catch (e) {
-    console.error("expiry failed", e);
+    logger.error("expiry failed", { error: e });
   }
 }

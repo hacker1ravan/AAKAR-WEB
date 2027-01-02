@@ -253,3 +253,136 @@ export async function redisCached<T>(
     return loader();
   }
 }
+
+export async function redisPing(): Promise<{ ok: boolean; latencyMs: number }> {
+  if (!isRedisConfigured()) return { ok: false, latencyMs: 0 };
+  const start = Date.now();
+  try {
+    const res = await execPipeline([["PING"]]);
+    return { ok: res?.[0] === "PONG" || res?.[0] === "pong", latencyMs: Date.now() - start };
+  } catch {
+    return { ok: false, latencyMs: Date.now() - start };
+  }
+}
+
+// Acquires a distributed NX lease lock. Returns true (acquired), false (busy), or null (Redis unavailable).
+export async function redisLock(key: string, value: string, ttlSec: number): Promise<boolean | null> {
+  if (!isRedisConfigured()) return null;
+  try {
+    const res = await execPipeline([["SET", key, value, "EX", Math.max(1, Math.ceil(ttlSec)), "NX"]]);
+    if (!res) return null;
+    return res[0] === "OK";
+  } catch (e) {
+    console.error("redisLock failed:", e);
+    return null;
+  }
+}
+
+// Releases a distributed lock only if the caller still owns its token.
+export async function redisUnlock(key: string, value: string): Promise<void> {
+  if (!isRedisConfigured()) return;
+  try {
+    const current = await redisGet(key);
+    if (current === value) await redisDel(key);
+  } catch {
+    // lock will expire via TTL
+  }
+}
+
+export async function redisLPush(key: string, ...values: string[]): Promise<number | null> {
+  if (!isRedisConfigured() || !values.length) return null;
+  try {
+    const res = await execPipeline([["LPUSH", key, ...values]]);
+    return typeof res?.[0] === "number" ? res[0] : Number(res?.[0] ?? 0);
+  } catch (e) {
+    console.error("redisLPush failed:", e);
+    return null;
+  }
+}
+
+export async function redisRPop(key: string): Promise<string | null> {
+  if (!isRedisConfigured()) return null;
+  try {
+    const res = await execPipeline([["RPOP", key]]);
+    return typeof res?.[0] === "string" ? res[0] : null;
+  } catch (e) {
+    console.error("redisRPop failed:", e);
+    return null;
+  }
+}
+
+export async function redisLLen(key: string): Promise<number | null> {
+  if (!isRedisConfigured()) return null;
+  try {
+    const res = await execPipeline([["LLEN", key]]);
+    return res ? Number(res[0] ?? 0) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function redisLTrim(key: string, start: number, stop: number): Promise<void> {
+  if (!isRedisConfigured()) return;
+  try {
+    await execPipeline([["LTRIM", key, start, stop]]);
+  } catch {}
+}
+
+export async function redisLRange(key: string, start: number, stop: number): Promise<string[] | null> {
+  if (!isRedisConfigured()) return null;
+  try {
+    const res = await execPipeline([["LRANGE", key, start, stop]]);
+    const arr = res?.[0];
+    return Array.isArray(arr) ? arr.map((x) => String(x ?? "")) : [];
+  } catch {
+    return null;
+  }
+}
+
+export async function redisZAdd(key: string, score: number, member: string): Promise<boolean> {
+  if (!isRedisConfigured()) return false;
+  try {
+    await execPipeline([["ZADD", key, score, member]]);
+    return true;
+  } catch (e) {
+    console.error("redisZAdd failed:", e);
+    return false;
+  }
+}
+
+export async function redisZRangeByScore(
+  key: string,
+  min: number | string,
+  max: number | string,
+  limit = 20
+): Promise<string[] | null> {
+  if (!isRedisConfigured()) return null;
+  try {
+    const res = await execPipeline([["ZRANGEBYSCORE", key, min, max, "LIMIT", 0, limit]]);
+    const arr = res?.[0];
+    return Array.isArray(arr) ? arr.map((x) => String(x ?? "")) : [];
+  } catch {
+    return null;
+  }
+}
+
+export async function redisZRem(key: string, ...members: string[]): Promise<number> {
+  if (!isRedisConfigured() || !members.length) return 0;
+  try {
+    const res = await execPipeline([["ZREM", key, ...members]]);
+    return Number(res?.[0] ?? 0);
+  } catch {
+    return 0;
+  }
+}
+
+export async function redisZCard(key: string): Promise<number | null> {
+  if (!isRedisConfigured()) return null;
+  try {
+    const res = await execPipeline([["ZCARD", key]]);
+    return res ? Number(res[0] ?? 0) : null;
+  } catch {
+    return null;
+  }
+}
+

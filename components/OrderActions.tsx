@@ -1,9 +1,9 @@
 "use client";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { FormMessage } from "@/components/ui/fields";
 import Script from "next/script";
 import { useRouter } from "next/navigation";
-import { api } from "@/lib/fetcher";
+import { api, newIdempotencyKey } from "@/lib/fetcher";
 import { useAction } from "@/lib/hooks";
 
 declare global { interface Window { Razorpay: any } }
@@ -15,12 +15,18 @@ export default function OrderActions({
   const router = useRouter();
   const { run, loading, msg, status } = useAction();
   const [active, setActive] = useState<"" | "razorpay" | "phonepe" | "cancel">("");
+  const cancelKeyRef = useRef<string>("");
 
   const pay = () => {
     setActive("razorpay");
     run(async () => {
       if (!window.Razorpay) throw new Error("Payment window is still loading. Try again in a moment.");
-      const rp = await api("/api/payment/create-order", "POST", { orderId, accessToken });
+      const rp = await api(
+        "/api/payment/create-order",
+        "POST",
+        { orderId, accessToken },
+        { idempotencyKey: `rp-init-${orderId}`, timeoutMs: 12_000 }
+      );
       await new Promise<void>((resolve, reject) => {
         const checkout = new window.Razorpay({
           key: rp.keyId || process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID,
@@ -31,7 +37,10 @@ export default function OrderActions({
           prefill: { email: rp.email },
           handler: async (res: any) => {
             try {
-              await api("/api/payment/verify", "POST", res);
+              await api("/api/payment/verify", "POST", res, {
+                idempotencyKey: `rp-verify-${res.razorpay_payment_id || orderId}`,
+                timeoutMs: 12_000,
+              });
               router.refresh();
               resolve();
             } catch (err) { reject(err); }
@@ -49,7 +58,12 @@ export default function OrderActions({
   const payPhonePe = () => {
     setActive("phonepe");
     run(async () => {
-      const pp = await api("/api/payment/phonepe/create", "POST", { orderId, accessToken });
+      const pp = await api(
+        "/api/payment/phonepe/create",
+        "POST",
+        { orderId, accessToken },
+        { idempotencyKey: `pp-init-${orderId}`, timeoutMs: 12_000 }
+      );
       if (typeof pp.redirectUrl !== "string" || !/^https:\/\//i.test(pp.redirectUrl))
         throw new Error("Received an invalid payment link from PhonePe.");
       window.location.href = pp.redirectUrl;
@@ -59,18 +73,24 @@ export default function OrderActions({
 
   const cancel = () => {
     if (!confirm("Cancel this order?")) return;
+    if (!cancelKeyRef.current) cancelKeyRef.current = newIdempotencyKey();
     setActive("cancel");
     run(async () => {
-      await api(`/api/orders/${orderId}/cancel`, "POST", { accessToken });
+      await api(
+        `/api/orders/${orderId}/cancel`,
+        "POST",
+        { accessToken },
+        { idempotencyKey: cancelKeyRef.current, timeoutMs: 12_000 }
+      );
       router.refresh();
     }, "");
   };
 
   return (
-    <div className="border rounded p-3 space-y-3 text-sm">
+    <div className="surface p-4 space-y-3 text-sm">
       {canPay && <Script src="https://checkout.razorpay.com/v1/checkout.js" strategy="lazyOnload" />}
       {canPay && (
-        <p>Payment is not complete yet. We hold your items for a short while, then release them.</p>
+        <p className="text-[var(--ink-soft)]">Payment is not complete yet. We hold your items for a short while, then release them.</p>
       )}
       <div className="flex gap-3 flex-wrap">
         {canPay && (

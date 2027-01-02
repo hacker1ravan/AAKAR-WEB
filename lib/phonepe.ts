@@ -1,4 +1,6 @@
 import { StandardCheckoutClient, Env } from "pg-sdk-node";
+import { withCircuitBreaker } from "./circuitBreaker";
+import { withSpan } from "./telemetry";
 
 let client: StandardCheckoutClient | null = null;
 
@@ -20,4 +22,27 @@ export function phonepe() {
     client = StandardCheckoutClient.getInstance(clientId, clientSecret, clientVersion, env);
   }
   return client;
+}
+
+export async function phonepePayWithBreaker(request: Parameters<StandardCheckoutClient["pay"]>[0]) {
+  return withSpan("phonepe.pay", { kind: "CLIENT", attributes: { "net.peer.name": "api.phonepe.com" } }, () =>
+    withCircuitBreaker(
+      "phonepe",
+      () => phonepe().pay(request),
+      { failureThreshold: 5, cooldownMs: 30_000, timeoutMs: 8_000 }
+    )
+  );
+}
+
+export async function phonepeStatusWithBreaker(merchantOrderId: string) {
+  return withSpan(
+    "phonepe.getOrderStatus",
+    { kind: "CLIENT", attributes: { "net.peer.name": "api.phonepe.com" } },
+    () =>
+      withCircuitBreaker(
+        "phonepe",
+        () => phonepe().getOrderStatus(merchantOrderId),
+        { failureThreshold: 5, cooldownMs: 30_000, timeoutMs: 8_000 }
+      )
+  );
 }
