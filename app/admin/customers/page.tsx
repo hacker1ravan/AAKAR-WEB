@@ -1,7 +1,8 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { api } from "@/lib/fetcher";
+import { useDebouncedValue } from "@/lib/hooks";
 import { inr } from "@/lib/format";
 import { DataTable } from "@/components/admin/DataTable";
 import { fmtDate } from "@/lib/format";
@@ -11,17 +12,33 @@ const d = (x: string | null) => (x ? fmtDate(x) : "-");
 export default function Customers() {
   const [data, setData] = useState<{ customers: any[]; total: number; page: number; pages: number } | null>(null);
   const [q, setQ] = useState("");
+  const debouncedQ = useDebouncedValue(q, 350);
   const [sort, setSort] = useState("new");
   const [page, setPage] = useState(1);
   const [err, setErr] = useState("");
+  const abortRef = useRef<AbortController | null>(null);
+  const didMount = useRef(false);
 
   const load = (p = page, f = { q, sort }) => {
+    abortRef.current?.abort();
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
     const params = new URLSearchParams({ page: String(p) });
     if (f.q.trim()) params.set("q", f.q.trim());
     if (f.sort !== "new") params.set("sort", f.sort);
-    return api(`/api/admin/customers?${params}`).then((dd) => { setData(dd); setPage(dd.page); setErr(""); }).catch((e) => setErr(e.message));
+    return api(`/api/admin/customers?${params}`, "GET", undefined, { signal: ctrl.signal })
+      .then((dd) => { setData(dd); setPage(dd.page); setErr(""); })
+      .catch((e) => { if (e?.name !== "AbortError") setErr(e.message); });
   };
-  useEffect(() => { load(1, { q: "", sort: "new" }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    load(1, { q: "", sort: "new" });
+    return () => abortRef.current?.abort();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!didMount.current) { didMount.current = true; return; }
+    load(1, { q: debouncedQ, sort });
+  }, [debouncedQ]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <div className="p-4 space-y-4">
@@ -30,7 +47,7 @@ export default function Customers() {
         <a href="/api/admin/customers/export" className="btn btn-outline btn-sm">Download CSV</a>
       </div>
       <form className="flex gap-2 text-sm" onSubmit={(e) => { e.preventDefault(); load(1); }}>
-        <input className="input flex-1" placeholder="Search name, email or phone" aria-label="Search customers" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input type="search" className="input flex-1" placeholder="Search name, email or phone" aria-label="Search customers" value={q} onChange={(e) => setQ(e.target.value)} />
         <select className="input" aria-label="Sort" value={sort} onChange={(e) => { setSort(e.target.value); load(1, { q, sort: e.target.value }); }}>
           <option value="new">Newest</option>
           <option value="spent">Top spenders</option>

@@ -17,7 +17,7 @@ function deltaText(curr: number, prev: number): string {
 }
 
 export default async function Sales({ searchParams }: { searchParams: Promise<{ days?: string }> }) {
-  await requireAdminPage("/admin/sales");
+  await requireAdminPage("/admin/sales", "analytics:view");
   const sp = await searchParams;
   const days = PERIODS.includes(Number(sp.days) as 7 | 30 | 90) ? Number(sp.days) : 30;
   const now = new Date();

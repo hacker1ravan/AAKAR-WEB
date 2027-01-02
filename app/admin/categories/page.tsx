@@ -10,12 +10,19 @@ import { cld } from "@/lib/img";
 const empty = { name: "", imageUrl: "", position: "0", active: true, codAvailable: true, sizeChart: "" };
 
 export default function AdminCategories() {
-  const [rows, setRows] = useState<any[]>([]);
+  const [data, setData] = useState<{ categories: any[]; total: number; page: number; pages: number }>({
+    categories: [], total: 0, page: 1, pages: 1,
+  });
+  const [page, setPage] = useState(1);
   const [editId, setEditId] = useState<string | null>(null);
   const { values: v, setValues, field } = useForm(empty);
   const { run, loading, msg, status } = useAction();
-  const load = () => api("/api/admin/categories").then(setRows);
-  useEffect(() => { load(); }, []);
+  const load = (p = page) =>
+    api(`/api/admin/categories?page=${p}`).then((d) => {
+      setData(d);
+      setPage(d.page);
+    });
+  useEffect(() => { load(1); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const reset = () => { setEditId(null); setValues(empty); };
 
@@ -57,9 +64,9 @@ export default function AdminCategories() {
       </form>
 
       <DataTable
-        rows={rows}
+        rows={data.categories}
         cols={[
-          { header: "", render: (c) => c.imageUrl ? <img src={cld(c.imageUrl, 96)} alt="" className="h-10 w-10 object-cover rounded" /> : null },
+          { header: "", render: (c) => c.imageUrl ? <img src={cld(c.imageUrl, 96)} alt="" loading="lazy" decoding="async" className="h-10 w-10 object-cover rounded" /> : null },
           { header: "Name", render: (c) => c.name },
           { header: "Products", render: (c) => <Link href={`/admin/products?category=${encodeURIComponent(c.name)}`} className="btn btn-link btn-sm">{c.products}</Link> },
           { header: "Order", render: (c) => c.position },
@@ -83,7 +90,8 @@ export default function AdminCategories() {
                   await api(`/api/admin/categories/${c.id}`, "DELETE");
                 } catch (e: any) {
                   if (!c.products) throw e;
-                  const others = rows.filter((r) => r.id !== c.id).map((r) => r.name);
+                  const all = await api("/api/admin/categories?all=1");
+                  const others = (all.categories ?? []).filter((r: any) => r.id !== c.id).map((r: any) => r.name);
                   const to = prompt(`${c.products} product(s) are in "${c.name}". Move them to which category?\n${others.join(", ")}`);
                   if (!to) throw new Error("Delete cancelled");
                   await api(`/api/admin/categories/${c.id}?moveTo=${encodeURIComponent(to.trim())}`, "DELETE");
@@ -94,6 +102,14 @@ export default function AdminCategories() {
           </>
         )}
       />
+
+      {data.pages > 1 && (
+        <div className="flex items-center gap-4 text-sm">
+          <button className="btn btn-outline btn-sm" disabled={page <= 1} onClick={() => load(page - 1)}>Previous</button>
+          <span className="text-[var(--ink-soft)]">Page {data.page} of {data.pages}</span>
+          <button className="btn btn-outline btn-sm" disabled={page >= data.pages} onClick={() => load(page + 1)}>Next</button>
+        </div>
+      )}
     </div>
   );
 }

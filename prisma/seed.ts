@@ -2,7 +2,7 @@
 // Run with: npx prisma db seed   (development only: use prisma/set-admin.ts for a live site)
 import "dotenv/config";
 import { PrismaClient } from "@prisma/client";
-import bcrypt from "bcryptjs";
+import { hashPassword } from "../lib/password";
 
 const prisma = new PrismaClient();
 
@@ -15,7 +15,7 @@ async function main() {
   await prisma.user.upsert({
     where: { email },
     update: { emailVerified: new Date() },
-    create: { email, name: "Admin", password: await bcrypt.hash(password, 10), role: "admin", emailVerified: new Date() },
+    create: { email, name: "Admin", password: await hashPassword(password), role: "admin", emailVerified: new Date() },
   });
 
   // Settings need a contact email before they can be saved, so start with the admin's.

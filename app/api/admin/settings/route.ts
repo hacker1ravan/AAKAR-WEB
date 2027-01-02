@@ -63,7 +63,7 @@ const schema = z.object({
   whatsappNumber: z.string().regex(/^\d{0,15}$/, "digits only"),
 });
 
-export const GET = adminRoute(async () => ok(await getFreshSettings()));
+export const GET = adminRoute(async () => ok(await getFreshSettings()), { permission: "settings:read" });
 
 export const PUT = adminRoute(async (_, { body }) => {
   const data = { ...body, siteUrl: body.siteUrl.replace(/\/$/, "") };
@@ -75,4 +75,4 @@ export const PUT = adminRoute(async (_, { body }) => {
   revalidateSettings();
   revalidatePath("/", "layout");
   return ok(saved);
-}, schema);
+}, { schema, permission: "settings:write" });

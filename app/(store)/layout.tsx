@@ -7,6 +7,8 @@ import Footer from "@/components/Footer";
 import WhatsAppButton from "@/components/WhatsAppButton";
 import { maybeExpireStaleOrders } from "@/lib/expiry";
 import ConsentAnalytics from "@/components/ConsentAnalytics";
+import { canAccessAdminPanel } from "@/lib/rbac";
+import { cld } from "@/lib/img";
 
 export default async function StoreLayout({ children }: { children: React.ReactNode }) {
   const s = await getSettings();
@@ -18,11 +20,11 @@ export default async function StoreLayout({ children }: { children: React.ReactN
 
   if (s.maintenanceMode) {
     const session = await getServerSession(authOptions);
-    const isAdmin = (session?.user as any)?.role === "admin";
-    if (!isAdmin) {
+    const isStaff = canAccessAdminPanel((session?.user as any)?.role);
+    if (!isStaff) {
       return (
         <main className="min-h-screen flex flex-col items-center justify-center text-center p-6 gap-4">
-          {s.logoUrl && <img src={s.logoUrl} alt={s.siteName} className="h-16" />}
+          {s.logoUrl && <img src={cld(s.logoUrl, 320)} alt={s.siteName} decoding="async" className="h-16 w-auto" />}
           <h1 className="text-3xl font-bold">{s.siteName}</h1>
           <p className="max-w-md">{s.maintenanceMessage}</p>
         </main>

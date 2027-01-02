@@ -41,4 +41,4 @@ export const PUT = adminRoute(async (_, { params, body }) => {
     if (e instanceof OrderError) return fail(e.message, e.message === "Order not found" ? 404 : 409);
     throw e;
   }
-}, schema);
+}, { schema, permission: "orders:write" });

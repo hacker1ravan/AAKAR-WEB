@@ -4,7 +4,7 @@ import { requireAdminPage } from "@/lib/requireAdmin";
 import { DataTable } from "@/components/admin/DataTable";
 
 export default async function AdminPages() {
-  await requireAdminPage("/admin/pages");
+  await requireAdminPage("/admin/pages", "pages:write");
   const rows = Object.entries(PAGE_TITLES).map(([slug, title]) => ({ id: slug, title }));
   return (
     <div className="p-4 space-y-4 max-w-2xl mx-auto">

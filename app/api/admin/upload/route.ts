@@ -1,7 +1,7 @@
 import cloudinary from "@/lib/cloudinary";
 import { adminRoute, ok, fail } from "@/lib/api";
 import { audit } from "@/lib/audit";
-import { clientIp } from "@/lib/rateLimit";
+import { clientIp, rateLimit } from "@/lib/rateLimit";
 import { cleanSingleLine } from "@/lib/sanitize";
 
 type ImgKind = "jpeg" | "png" | "webp" | "gif" | "avif";
@@ -75,6 +75,12 @@ function detectImageKind(buf: Buffer): ImgKind | null {
 }
 
 export const POST = adminRoute(async (req, { session }) => {
+  const me = session.user as { id?: string };
+  const ip = clientIp(req);
+  if (!(await rateLimit(`upload:${me.id ?? ip}`, 30, 600))) {
+    return fail("Too many uploads. Please wait a few minutes.", 429);
+  }
+
   let form: FormData;
   try {
     form = await req.formData();
@@ -104,18 +110,20 @@ export const POST = adminRoute(async (req, { session }) => {
     return fail("Invalid or unsupported image file contents");
   }
 
+  const convertToWebp = detectedKind !== "gif";
   const uploaded = await new Promise<{ url: string; publicId: string }>((resolve, reject) => {
     cloudinary.uploader
       .upload_stream(
-        // Very large originals are scaled down on upload (the shop serves smaller copies anyway).
+        // Scale down oversized originals and convert static raster photos to WebP on upload.
         // resource_type:"image" + allowed_formats makes Cloudinary reject SVG/non-raster payloads.
         {
           folder: "clothing-store",
           resource_type: "image",
           allowed_formats: ["jpg", "jpeg", "png", "webp", "gif", "avif"],
+          ...(convertToWebp ? { format: "webp" } : {}),
           overwrite: false,
           unique_filename: true,
-          transformation: [{ width: 2000, height: 2000, crop: "limit" }],
+          transformation: [{ width: 2000, height: 2000, crop: "limit", quality: "auto:good" }],
         },
         (err, result) =>
           err || !result ? reject(err) : resolve({ url: result.secure_url, publicId: result.public_id })
@@ -127,9 +135,9 @@ export const POST = adminRoute(async (req, { session }) => {
     actor: session.user as any,
     action: "upload image",
     target: uploaded.publicId,
-    details: JSON.stringify({ name: name.slice(0, 100), type: detectedKind, bytes: file.size }),
-    ip: clientIp(req),
+    details: JSON.stringify({ name: name.slice(0, 100), type: convertToWebp ? "webp" : detectedKind, bytes: file.size }),
+    ip,
   });
 
   return ok({ url: uploaded.url });
-});
+}, { permission: "products:write" });

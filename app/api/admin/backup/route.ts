@@ -1,4 +1,3 @@
-import bcrypt from "bcryptjs";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { adminRoute, fail } from "@/lib/api";
@@ -6,6 +5,7 @@ import { audit } from "@/lib/audit";
 import { createBackupPayload, getDatabaseCounts, MAX_BACKUP_BYTES } from "@/lib/backup";
 import { prisma } from "@/lib/prisma";
 import { clientIp, rateLimit } from "@/lib/rateLimit";
+import { verifyPassword } from "@/lib/password";
 
 export const dynamic = "force-dynamic";
 
@@ -20,7 +20,7 @@ export const GET = adminRoute(async () => {
     { counts, maxBytes: MAX_BACKUP_BYTES },
     { headers: { "Cache-Control": "private, no-store" } }
   );
-});
+}, { permission: "backups:read" });
 
 export const POST = adminRoute(async (req, { body, session }) => {
   const me = session.user as { id?: string; email?: string | null };
@@ -32,7 +32,7 @@ export const POST = adminRoute(async (req, { body, session }) => {
   const user = me.id
     ? await prisma.user.findUnique({ where: { id: me.id }, select: { id: true, email: true, password: true } })
     : null;
-  if (!user || !(await bcrypt.compare(body.password, user.password))) {
+  if (!user || !(await verifyPassword(body.password, user.password))) {
     await audit({ actor: me, action: "database backup export failed (wrong password)", target: body.scope, ip });
     return fail("Your password is not correct", 403);
   }
@@ -57,4 +57,4 @@ export const POST = adminRoute(async (req, { body, session }) => {
       "Cache-Control": "private, no-store",
     },
   });
-}, exportSchema);
+}, { schema: exportSchema, permission: "backups:manage" });

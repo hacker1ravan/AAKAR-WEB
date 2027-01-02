@@ -4,8 +4,10 @@ import { rateLimit } from "@/lib/rateLimit";
 import { audit } from "@/lib/audit";
 import { fail } from "@/lib/api";
 
+import { withCompression } from "@/lib/compress";
+
 // Everything the store holds about the logged-in customer, as a file they can keep.
-export async function GET() {
+export async function GET(req: Request) {
   const user = await requireUser();
   if (!user) return fail("Please log in", 401);
   if (!(await rateLimit(`export:${user.id}`, 5, 3600))) return fail("You can download your data 5 times an hour. Try again later.", 429);
@@ -30,11 +32,14 @@ export async function GET() {
   ]);
 
   await audit({ actor: user, action: "customer downloaded their data" });
-  return new Response(JSON.stringify({ exportedAt: new Date().toISOString(), account, addresses, orders, reviews, wishlist }, null, 2), {
-    headers: {
-      "Content-Type": "application/json",
-      "Content-Disposition": 'attachment; filename="my-data.json"',
-      "Cache-Control": "private, no-store",
-    },
-  });
+  return withCompression(
+    req,
+    new Response(JSON.stringify({ exportedAt: new Date().toISOString(), account, addresses, orders, reviews, wishlist }, null, 2), {
+      headers: {
+        "Content-Type": "application/json",
+        "Content-Disposition": 'attachment; filename="my-data.json"',
+        "Cache-Control": "private, no-store",
+      },
+    })
+  );
 }

@@ -52,9 +52,37 @@ export const ColorField = ({ label, value, onChange, hint }: F<string> & { hint?
   </label>
 );
 
+async function convertToWebP(file: File): Promise<File> {
+  if (!["image/jpeg", "image/png"].includes(file.type)) return file;
+  if (typeof document === "undefined" || typeof createImageBitmap !== "function") return file;
+  let bitmap: ImageBitmap | null = null;
+  try {
+    bitmap = await createImageBitmap(file);
+    const maxDim = 2000;
+    const scale = Math.min(1, maxDim / Math.max(bitmap.width, bitmap.height));
+    const width = Math.max(1, Math.round(bitmap.width * scale));
+    const height = Math.max(1, Math.round(bitmap.height * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return file;
+    ctx.drawImage(bitmap, 0, 0, width, height);
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/webp", 0.85));
+    if (!blob || blob.type !== "image/webp" || blob.size >= file.size) return file;
+    const webpName = file.name.replace(/\.[a-z0-9]{1,8}$/i, "") + ".webp";
+    return new File([blob], webpName, { type: "image/webp" });
+  } catch {
+    return file;
+  } finally {
+    bitmap?.close();
+  }
+}
+
 async function upload(file: File): Promise<string> {
+  const prepared = await convertToWebP(file);
   const fd = new FormData();
-  fd.append("file", file);
+  fd.append("file", prepared);
   const r = await fetch("/api/admin/upload", { method: "POST", body: fd });
   const d = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(d.error || "Upload failed");
@@ -69,7 +97,7 @@ export const ImageField = ({ label, value, onChange, hint }: F<string> & { hint?
       {hint && <p className={hintText}>{hint}</p>}
       {value && (
         <div className="flex items-center gap-3 my-2">
-          <img src={cld(value, 200)} alt="" className="h-14 max-w-40 object-contain border border-[var(--line)] bg-[var(--surface-2)] rounded-[var(--radius-sm)] p-1" />
+          <img src={cld(value, 200)} alt="" loading="lazy" decoding="async" className="h-14 max-w-40 object-contain border border-[var(--line)] bg-[var(--surface-2)] rounded-[var(--radius-sm)] p-1" />
           <button type="button" className="btn btn-link btn-sm" onClick={() => onChange("")}>Remove</button>
         </div>
       )}
@@ -95,7 +123,7 @@ export const ImagesField = ({ label, value, onChange }: F<string[]>) => {
       <div className="flex gap-2 flex-wrap my-2">
         {value.map((u, idx) => (
           <div key={`${u}-${idx}`} className="relative">
-            <img src={cld(u, 200)} alt="" className="h-20 border border-[var(--line)] rounded-[var(--radius-sm)]" />
+            <img src={cld(u, 200)} alt="" loading="lazy" decoding="async" className="h-20 border border-[var(--line)] rounded-[var(--radius-sm)]" />
             <button
               type="button"
               aria-label="Remove image"

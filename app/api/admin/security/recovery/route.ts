@@ -9,7 +9,7 @@ import { ok, fail } from "@/lib/api";
 
 // A fresh set of backup codes (the old ones stop working). Needs a current authenticator code.
 export async function POST(req: Request) {
-  const s = await requireAdminAny();
+  const s = await requireAdminAny("security:manage");
   if (!s) return fail("Forbidden", 403);
   const me = s.user as any;
   const ip = clientIp(req);

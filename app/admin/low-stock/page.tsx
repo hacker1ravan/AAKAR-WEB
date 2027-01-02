@@ -39,23 +39,32 @@ function Restock({ v, t, onSaved }: { v: any; t: number; onSaved: () => void }) 
 }
 
 export default function LowStock() {
-  const [data, setData] = useState<{ threshold: number; products: any[] } | null>(null);
+  const [data, setData] = useState<{
+    threshold: number;
+    products: any[];
+    total: number;
+    page: number;
+    pages: number;
+    totalAll: number;
+    categories: { name: string; products: number; out: number }[];
+  } | null>(null);
   const [cat, setCat] = useState("");
   const [onlyOut, setOnlyOut] = useState(false);
-  const load = () => api("/api/admin/low-stock").then(setData);
-  useEffect(() => { load(); }, []);
+  const [page, setPage] = useState(1);
+
+  const load = (p = page, c = cat, o = onlyOut) => {
+    const params = new URLSearchParams({ page: String(p) });
+    if (c) params.set("category", c);
+    if (o) params.set("onlyOut", "1");
+    return api(`/api/admin/low-stock?${params}`).then((d) => {
+      setData(d);
+      setPage(d.page);
+    });
+  };
+  useEffect(() => { load(1, "", false); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!data) return <p className="p-6">Loading...</p>;
-  const { threshold: t, products } = data;
-
-  const byCat = new Map<string, { products: number; out: number }>();
-  for (const p of products) {
-    const c = byCat.get(p.category) ?? { products: 0, out: 0 };
-    c.products++;
-    if (p.outCount) c.out++;
-    byCat.set(p.category, c);
-  }
-  const shown = products.filter((p) => (!cat || p.category === cat) && (!onlyOut || p.outCount > 0));
+  const { threshold: t, products, categories, totalAll } = data;
 
   return (
     <div className="p-4 space-y-4 max-w-5xl mx-auto">
@@ -68,23 +77,23 @@ export default function LowStock() {
       </div>
 
       <div className="flex gap-2 overflow-x-auto pb-1">
-        <button className="chip" data-active={!cat} onClick={() => setCat("")}>All ({products.length})</button>
-        {[...byCat].map(([name, c]) => (
-          <button key={name} className="chip" data-active={cat === name} onClick={() => setCat(name)}>
-            {name} ({c.products}){c.out > 0 && <span className="text-[var(--danger)]"> · {c.out} out</span>}
+        <button className="chip" data-active={!cat} onClick={() => { setCat(""); load(1, "", onlyOut); }}>All ({totalAll})</button>
+        {categories.map((c) => (
+          <button key={c.name} className="chip" data-active={cat === c.name} onClick={() => { setCat(c.name); load(1, c.name, onlyOut); }}>
+            {c.name} ({c.products}){c.out > 0 && <span className="text-[var(--danger)]"> · {c.out} out</span>}
           </button>
         ))}
       </div>
 
       <label className="flex items-center gap-2 text-sm">
-        <input type="checkbox" checked={onlyOut} onChange={(e) => setOnlyOut(e.target.checked)} />
+        <input type="checkbox" checked={onlyOut} onChange={(e) => { setOnlyOut(e.target.checked); load(1, cat, e.target.checked); }} />
         Show only products that are out of stock in some size
       </label>
 
       <DataTable
-        rows={shown}
+        rows={products}
         cols={[
-          { header: "", render: (p) => p.image && <img src={cld(p.image, 96)} alt="" className="h-14 w-11 object-cover rounded" /> },
+          { header: "", render: (p) => p.image && <img src={cld(p.image, 96)} alt="" loading="lazy" decoding="async" className="h-14 w-11 object-cover rounded" /> },
           {
             header: "Product",
             render: (p) => (
@@ -103,14 +112,22 @@ export default function LowStock() {
             header: "Stock by size and colour (edit and save to restock)",
             render: (p) => (
               <div className="grid gap-1">
-                {p.variants.map((v: any) => <Restock key={v.id} v={v} t={t} onSaved={load} />)}
+                {p.variants.map((v: any) => <Restock key={v.id} v={v} t={t} onSaved={() => load(page, cat, onlyOut)} />)}
               </div>
             ),
           },
         ]}
         actions={(p) => <Link href={`/admin/products/${p.id}`} className="btn btn-link btn-sm">Edit product</Link>}
       />
-      {!shown.length && <p className="text-center text-sm">Nothing is low on stock. 🎉</p>}
+      {!products.length && <p className="text-center text-sm">Nothing is low on stock. 🎉</p>}
+
+      {data.pages > 1 && (
+        <div className="flex items-center gap-4 text-sm">
+          <button className="btn btn-outline btn-sm" disabled={page <= 1} onClick={() => load(page - 1)}>Previous</button>
+          <span className="text-[var(--ink-soft)]">Page {data.page} of {data.pages}</span>
+          <button className="btn btn-outline btn-sm" disabled={page >= data.pages} onClick={() => load(page + 1)}>Next</button>
+        </div>
+      )}
     </div>
   );
 }

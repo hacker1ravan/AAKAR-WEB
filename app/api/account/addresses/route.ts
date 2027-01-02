@@ -10,6 +10,7 @@ const list = (userId: string) =>
 export async function GET() {
   const user = await requireUser();
   if (!user) return ok([]);
+  if (!(await rateLimit(`addr-get:${user.id}`, 120, 600))) return fail("Too many requests.", 429);
   return ok(await list(user.id));
 }
 

@@ -1,7 +1,7 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/fetcher";
-import { useForm, useAction } from "@/lib/hooks";
+import { useForm, useAction, useDebouncedValue } from "@/lib/hooks";
 import { inr } from "@/lib/format";
 import { DataTable } from "@/components/admin/DataTable";
 import StatusBadge from "@/components/admin/StatusBadge";
@@ -16,19 +16,35 @@ export default function AdminOrders() {
   const [data, setData] = useState<{ orders: any[]; total: number; page: number; pages: number; couriers: string[] } | null>(null);
   const [sel, setSel] = useState<any>(null);
   const [q, setQ] = useState("");
+  const debouncedQ = useDebouncedValue(q, 350);
   const [status, setStatus] = useState("");
   const [method, setMethod] = useState("");
   const [page, setPage] = useState(1);
   const [err, setErr] = useState("");
+  const abortRef = useRef<AbortController | null>(null);
+  const didMount = useRef(false);
 
   const load = (p = page, f = { q, status, method }) => {
+    abortRef.current?.abort();
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
     const params = new URLSearchParams({ page: String(p) });
     if (f.q.trim()) params.set("q", f.q.trim());
     if (f.status) params.set("status", f.status);
     if (f.method) params.set("method", f.method);
-    return api(`/api/admin/orders?${params}`).then((d) => { setData(d); setPage(d.page); setErr(""); }).catch((e) => setErr(e.message));
+    return api(`/api/admin/orders?${params}`, "GET", undefined, { signal: ctrl.signal })
+      .then((d) => { setData(d); setPage(d.page); setErr(""); })
+      .catch((e) => { if (e?.name !== "AbortError") setErr(e.message); });
   };
-  useEffect(() => { load(1); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    load(1);
+    return () => abortRef.current?.abort();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!didMount.current) { didMount.current = true; return; }
+    load(1, { q: debouncedQ, status, method });
+  }, [debouncedQ]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <div className="p-4 md:p-6 space-y-4 max-w-6xl mx-auto">
@@ -36,7 +52,7 @@ export default function AdminOrders() {
       <ExportOrders />
 
       <form className="flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); load(1); }}>
-        <input className={`${box} flex-1 min-w-48`} placeholder="Search order no., name, phone, email or tracking no." aria-label="Search orders"
+        <input type="search" className={`${box} flex-1 min-w-48`} placeholder="Search order no., name, phone, email or tracking no." aria-label="Search orders"
           value={q} onChange={(e) => setQ(e.target.value)} />
         <select className={box} aria-label="Status" value={status} onChange={(e) => { setStatus(e.target.value); load(1, { q, status: e.target.value, method }); }}>
           <option value="">All statuses</option>

@@ -28,8 +28,9 @@ export async function POST(req: Request) {
     return fail("Payment was already started with PhonePe. Please complete it with PhonePe or place a new order.", 409);
 
   const s = await getSettings();
+  const keyId = process.env.RAZORPAY_KEY_ID || process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || "";
   const reply = (razorpayOrderId: string, amount: number) =>
-    ok({ razorpayOrderId, amount, storeName: s.siteName, email: order.user.email });
+    ok({ razorpayOrderId, amount, keyId, storeName: s.siteName, email: order.user.email });
 
   // Retrying payment for the same order reuses its Razorpay order instead of creating a second one.
   if (order.razorpayOrderId) return reply(order.razorpayOrderId, order.total);

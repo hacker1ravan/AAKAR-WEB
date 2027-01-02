@@ -1,14 +1,22 @@
 import { NextAuthOptions } from "next-auth";
 import CredentialsProvider from "next-auth/providers/credentials";
-import bcrypt from "bcryptjs";
 import { prisma } from "./prisma";
 import { rateLimit, clientIp } from "./rateLimit";
 import { audit } from "./audit";
 import { decrypt } from "./crypto";
 import { verifyTotp, hashRecovery } from "./totp";
 import { verifyCaptcha } from "./captcha";
+import { hashPassword, needsPasswordRehash, verifyPassword } from "./password";
+import { isStaffRole } from "./rbac";
 
-const ADMIN_SESSION_SECONDS = 12 * 3600; // admins must log in again after 12 hours
+const ADMIN_SESSION_SECONDS = 12 * 3600; // staff must log in again after 12 hours
+
+const isHttpsDeploy =
+  process.env.VERCEL === "1" || Boolean(process.env.NEXTAUTH_URL?.startsWith("https://"));
+
+export const SESSION_COOKIE_NAME = isHttpsDeploy
+  ? "__Secure-next-auth.session-token"
+  : "next-auth.session-token";
 
 // The second step of a two-factor login: an authenticator code, or a one-time backup code
 async function secondFactorOk(user: { id: string; totpSecret: string | null; totpLastStep: number; recoveryCodes: string[] }, code: string) {
@@ -36,6 +44,36 @@ async function secondFactorOk(user: { id: string; totpSecret: string | null; tot
 
 export const authOptions: NextAuthOptions = {
   debug: false,
+  useSecureCookies: isHttpsDeploy,
+  cookies: {
+    sessionToken: {
+      name: SESSION_COOKIE_NAME,
+      options: {
+        httpOnly: true,
+        sameSite: "lax",
+        path: "/",
+        secure: isHttpsDeploy,
+      },
+    },
+    callbackUrl: {
+      name: isHttpsDeploy ? "__Secure-next-auth.callback-url" : "next-auth.callback-url",
+      options: {
+        httpOnly: true,
+        sameSite: "lax",
+        path: "/",
+        secure: isHttpsDeploy,
+      },
+    },
+    csrfToken: {
+      name: isHttpsDeploy ? "__Host-next-auth.csrf-token" : "next-auth.csrf-token",
+      options: {
+        httpOnly: true,
+        sameSite: "lax",
+        path: "/",
+        secure: isHttpsDeploy,
+      },
+    },
+  },
   session: { strategy: "jwt", maxAge: 14 * 24 * 60 * 60 }, // logged out after 14 days
   pages: { signIn: "/login" },
   providers: [
@@ -60,8 +98,8 @@ export const authOptions: NextAuthOptions = {
 
         const user = await prisma.user.findUnique({ where: { email } });
         if (!user || user.role === "guest" || user.role === "deleted") return null; // no password to check
-        if (!(await bcrypt.compare(creds.password, user.password))) {
-          if (user.role === "admin") await audit({ actor: user, action: "login failed (wrong password)", ip });
+        if (!(await verifyPassword(creds.password, user.password))) {
+          if (isStaffRole(user.role)) await audit({ actor: user, action: "login failed (wrong password)", ip });
           return null;
         }
         if (!user.emailVerified) throw new Error("EMAIL_NOT_VERIFIED");
@@ -78,8 +116,18 @@ export const authOptions: NextAuthOptions = {
           }
         }
 
+        // Transparently upgrade legacy bcrypt hashes (or older Argon2id params) to current Argon2id on login
+        if (needsPasswordRehash(user.password)) {
+          try {
+            const upgraded = await hashPassword(creds.password);
+            await prisma.user.update({ where: { id: user.id }, data: { password: upgraded } });
+          } catch (e) {
+            console.error("argon2id rehash skipped:", e);
+          }
+        }
+
         await prisma.rateLimit.deleteMany({ where: { key } }); // success resets the counter
-        if (user.role === "admin") await audit({ actor: user, action: "login", ip });
+        if (isStaffRole(user.role)) await audit({ actor: user, action: "login", ip });
         return {
           id: user.id, email: user.email, name: user.name, role: user.role,
           sv: user.sessionVersion, tf: user.totpEnabled,
@@ -105,7 +153,7 @@ export const authOptions: NextAuthOptions = {
         select: { role: true, sessionVersion: true, totpEnabled: true, emailVerified: true },
       });
       if (!u || u.role === "deleted" || !u.emailVerified || u.sessionVersion !== token.sv) return {};
-      if (u.role === "admin" && Date.now() / 1000 - Number(token.at ?? 0) > ADMIN_SESSION_SECONDS) return {};
+      if (isStaffRole(u.role) && Date.now() / 1000 - Number(token.at ?? 0) > ADMIN_SESSION_SECONDS) return {};
       token.role = u.role;
       token.tf = u.totpEnabled;
       return token;

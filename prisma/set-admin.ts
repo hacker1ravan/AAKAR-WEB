@@ -1,7 +1,7 @@
 import "dotenv/config";
 // Production admin: ADMIN_EMAIL=you@x.com ADMIN_PASSWORD='long-password' npx tsx prisma/set-admin.ts
 import { PrismaClient } from "@prisma/client";
-import bcrypt from "bcryptjs";
+import { hashPassword } from "../lib/password";
 
 const prisma = new PrismaClient();
 
@@ -10,7 +10,7 @@ async function main() {
   const password = process.env.ADMIN_PASSWORD;
   if (!email || !password || password.length < 12)
     throw new Error("Set ADMIN_EMAIL and ADMIN_PASSWORD (12+ characters)");
-  const hash = await bcrypt.hash(password, 10);
+  const hash = await hashPassword(password);
   await prisma.user.upsert({
     where: { email },
     update: { password: hash, role: "admin", emailVerified: new Date(), sessionVersion: { increment: 1 } },

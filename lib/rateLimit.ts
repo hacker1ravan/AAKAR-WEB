@@ -1,4 +1,5 @@
 import { prisma } from "./prisma";
+import { redisRateLimit } from "./redis";
 
 export function clientIp(req?: { headers?: any }) {
   const h = req?.headers;
@@ -12,8 +13,11 @@ export function clientIp(req?: { headers?: any }) {
   return parts[parts.length - 1] || "unknown";
 }
 
-// returns true if the request is allowed
+// returns true if the request is allowed; uses Redis when configured, falling back to PostgreSQL.
 export async function rateLimit(key: string, max: number, windowSec: number) {
+  const redisAllowed = await redisRateLimit(key, max, windowSec);
+  if (redisAllowed !== null) return redisAllowed;
+
   try {
     const now = new Date();
     const nextReset = new Date(now.getTime() + windowSec * 1000);
@@ -28,7 +32,7 @@ export async function rateLimit(key: string, max: number, windowSec: number) {
     return (rows[0]?.count ?? 1) <= max;
   } catch (e) {
     console.error("rateLimit", e);
-    if (/^(login:|login-ip:|2fa:|register:|forgot:|reset:|verify:|resend:|pw:|delete:)/.test(key)) {
+    if (/^(login:|login-ip:|2fa:|register:|forgot:|forgot-email:|reset:|verify:|resend:|pw:|delete:|admin-api:|backup-)/.test(key)) {
       return false;
     }
     return true; // avoid blocking storefront browsing on a transient DB hiccup

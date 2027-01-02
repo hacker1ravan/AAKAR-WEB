@@ -14,12 +14,19 @@ const empty = {
 const rs = (x: string) => Math.round(Number(x) * 100) || 0;
 
 export default function AdminCoupons() {
-  const [rows, setRows] = useState<any[]>([]);
+  const [data, setData] = useState<{ coupons: any[]; total: number; page: number; pages: number }>({
+    coupons: [], total: 0, page: 1, pages: 1,
+  });
+  const [page, setPage] = useState(1);
   const [editId, setEditId] = useState<string | null>(null);
   const { values: v, setValues, field } = useForm(empty);
   const { run, loading, msg, status: formStatus } = useAction();
-  const load = () => api("/api/admin/coupons").then(setRows);
-  useEffect(() => { load(); }, []);
+  const load = (p = page) =>
+    api(`/api/admin/coupons?page=${p}`).then((d) => {
+      setData(d);
+      setPage(d.page);
+    });
+  useEffect(() => { load(1); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const reset = () => { setEditId(null); setValues(empty); };
   const pct = v.type === "percent";
 
@@ -74,7 +81,7 @@ export default function AdminCoupons() {
       </form>
 
       <DataTable
-        rows={rows}
+        rows={data.coupons}
         cols={[
           { header: "Code", render: (c) => c.code },
           { header: "Discount", render: (c) => (c.type === "percent" ? `${c.value}%` : inr(c.value)) },
@@ -104,6 +111,14 @@ export default function AdminCoupons() {
           </>
         )}
       />
+
+      {data.pages > 1 && (
+        <div className="flex items-center gap-4 text-sm">
+          <button className="btn btn-outline btn-sm" disabled={page <= 1} onClick={() => load(page - 1)}>Previous</button>
+          <span className="text-[var(--ink-soft)]">Page {data.page} of {data.pages}</span>
+          <button className="btn btn-outline btn-sm" disabled={page >= data.pages} onClick={() => load(page + 1)}>Next</button>
+        </div>
+      )}
     </div>
   );
 }

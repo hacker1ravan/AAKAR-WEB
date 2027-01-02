@@ -8,7 +8,7 @@ import { fmtDate } from "@/lib/format";
 
 export default async function Customer({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  await requireAdminPage(`/admin/customers/${id}`);
+  await requireAdminPage(`/admin/customers/${id}`, "customers:read");
   const user = await prisma.user.findUnique({
     where: { id },
     select: { id: true, name: true, email: true, createdAt: true },

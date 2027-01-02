@@ -26,7 +26,7 @@ export default function ProductForm({ product }: { product?: any }) {
   });
   const { run, loading, msg, status } = useAction();
   const [cats, setCats] = useState<any[]>([]);
-  useEffect(() => { api("/api/admin/categories").then(setCats).catch(() => {}); }, []);
+  useEffect(() => { api("/api/admin/categories?all=1").then((d) => setCats(d.categories ?? [])).catch(() => {}); }, []);
 
   const setVar = (i: number, k: keyof Variant, val: string) =>
     setValues((p) => ({ ...p, variants: p.variants.map((x, j) => (j === i ? { ...x, [k]: val } : x)) }));

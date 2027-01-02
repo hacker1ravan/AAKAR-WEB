@@ -183,7 +183,7 @@ check("page 1 shows 'Page 1 of 2'", sp1.t.includes("Page 1 of 2") || /Page <!-- 
 check("page 2 exists", /Page (<!-- -->)?2(<!-- -->)? of (<!-- -->)?2/.test(sp2.t));
 check("page beyond the end is clamped", /Page (<!-- -->)?2(<!-- -->)? of (<!-- -->)?2/.test(sp99.t));
 check("filters are kept in the Next link", (await anon.text("/products?sort=price_asc")).t.includes("sort=price_asc&amp;page=2"));
-for (const p of (await anon.json("/api/products")).d.filter((x) => x.name.startsWith("Filler") || x.name === "Cloud Tee")) await admin.json("/api/products/" + p.id, { method: "DELETE" });
+for (const p of (await anon.json("/api/products?limit=100")).d.products.filter((x) => x.name.startsWith("Filler") || x.name === "Cloud Tee")) await admin.json("/api/products/" + p.id, { method: "DELETE" });
 
 console.log("\n# Pincode and quotes (guests included)");
 check("pincode ok / not served / invalid", (await anon.json("/api/pincode?pin=560001")).d?.deliverable === true && (await anon.json("/api/pincode?pin=999999")).d?.deliverable === false && (await anon.json("/api/pincode?pin=12")).s === 400);
@@ -433,7 +433,7 @@ console.log("\n# Reviews and wishlist");
 await admin.json("/api/admin/orders/" + o3.d.orderId, { method: "PUT", json: { status: "delivered", note: "", courier: "Local courier", trackingNumber: "ZZ9", trackingUrl: "", notify: false } });
 check("review needs a delivered purchase", (await cust2.json("/api/reviews", { method: "POST", json: { productId: B.id, rating: 5, comment: "Lovely piece" } })).s === 403);
 check("customer reviews a delivered product", (await cust.json("/api/reviews", { method: "POST", json: { productId: A.id, rating: 4, comment: "Fits well, nice fabric" } })).s === 201);
-const rvs = (await admin.json("/api/admin/reviews")).d;
+const rvs = (await admin.json("/api/admin/reviews")).d.reviews;
 check("review is hidden until approved, then public", !(await anon.text("/products/" + A.id)).t.includes("nice fabric") && (await admin.json("/api/admin/reviews/" + rvs[0].id, { method: "PUT", json: { status: "approved" } })).s === 200 && (await anon.text("/products/" + A.id)).t.includes("nice fabric"));
 check("wishlist add, list, page, remove", (await cust.json("/api/wishlist", { method: "POST", json: { productId: A.id } })).d?.saved === true && (await cust.json("/api/wishlist")).d.includes(A.id) && (await cust.text("/wishlist")).t.includes("Linen Shirt") && (await cust.json("/api/wishlist", { method: "POST", json: { productId: A.id } })).d?.saved === false);
 
@@ -456,9 +456,9 @@ check("edited page is live", (await anon.text("/terms")).t.includes("Edited term
 check("low stock lists the sold-out necklace and quick restock works", (await admin.json("/api/admin/low-stock")).d.products.some((p) => p.name === "Gold Necklace") && (await admin.json("/api/admin/variants/" + vB, { method: "PUT", json: { stock: 15 } })).d?.stock === 15);
 const exp = await admin.text("/api/admin/orders/export");
 check("orders and customers CSV", exp.s === 200 && exp.h.get("content-type").includes("text/csv") && (await admin.text("/api/admin/customers/export")).t.includes("Asha"));
-const custs = (await admin.json("/api/admin/customers")).d;
+const custs = (await admin.json("/api/admin/customers")).d.customers;
 check("customers list has no password hashes", !JSON.stringify(custs).includes("password"));
-const adminPages = ["/admin", "/admin/sales", "/admin/products", "/admin/products/new", "/admin/products/" + A.id, "/admin/categories", "/admin/low-stock", "/admin/orders", "/admin/customers", "/admin/customers/" + custs[0].id, "/admin/returns", "/admin/coupons", "/admin/banners", "/admin/reviews", "/admin/pages", "/admin/pages/privacy-policy", "/admin/settings"];
+const adminPages = ["/admin", "/admin/sales", "/admin/products", "/admin/products/new", "/admin/products/" + A.id, "/admin/categories", "/admin/low-stock", "/admin/orders", "/admin/customers", "/admin/customers/" + custs[0].id, "/admin/returns", "/admin/coupons", "/admin/banners", "/admin/reviews", "/admin/pages", "/admin/pages/privacy-policy", "/admin/settings", "/admin/users"];
 for (const p of adminPages) { const r = await admin.text(p); check("admin page " + p, r.s === 200, r.s); }
 
 console.log("\n# Customer data export and account deletion");
@@ -553,6 +553,17 @@ check("the log never stores passwords", !JSON.stringify((await admin.json("/api/
 check("the log has pages", (await admin.json("/api/admin/activity")).d.pages >= 1);
 check("customers cannot read the log", (await cust.json("/api/admin/activity")).s === 403);
 for (const p of ["/admin/activity", "/admin/security"]) { const r = await admin.text(p); check("admin page " + p, r.s === 200, r.s); }
+
+console.log("\n# RBAC roles, permissions & Argon2id hashes");
+check("new customer passwords use Argon2id", (await q(`SELECT password FROM "User" WHERE email='asha@e2e.test'`))[0]?.password?.startsWith("$argon2id$v=19$") === true);
+check("customers cannot access RBAC user management", (await cust.json("/api/admin/users")).s === 403);
+const rbacUsers = await admin.json("/api/admin/users?q=admin2@e2e.test");
+check("admin can search RBAC users", rbacUsers.s === 200 && rbacUsers.d.users.some((u) => u.id === "e2e-admin2"));
+const promoteRes = await admin.json("/api/admin/users/e2e-admin2", { method: "PATCH", json: { role: "support" } });
+check("admin can assign support role and invalidate prior sessions", promoteRes.s === 200 && promoteRes.d.role === "support" && !(await l7.me()));
+const sup = new C("10.1.0.78"); await sup.login("admin2@e2e.test", "SecondAdmin12345");
+check("support role allows orders/customers but denies settings & users", (await sup.me())?.role === "support" && (await sup.json("/api/admin/orders")).s === 200 && (await sup.json("/api/admin/customers")).s === 200 && (await sup.json("/api/admin/settings")).s === 403 && (await sup.json("/api/admin/users")).s === 403);
+await admin.json("/api/admin/users/e2e-admin2", { method: "PATCH", json: { role: "admin" } });
 
 console.log("\n# Contact, password reset and rate limits");
 check("contact form and spam trap", (await anon.json("/api/contact", { method: "POST", json: { name: "Visitor", email: "v@e2e.test", message: "Do you ship to Pune?", website: "" } })).s === 200 && (await anon.json("/api/contact", { method: "POST", json: { name: "Bot", email: "b@e2e.test", message: "buy pills now", website: "http://spam" } })).s === 400);

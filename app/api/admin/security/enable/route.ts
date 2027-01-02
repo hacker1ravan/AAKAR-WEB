@@ -9,7 +9,7 @@ import { ok, fail } from "@/lib/api";
 
 // Step 2: prove the authenticator app works by typing a code. Backup codes are shown once.
 export async function POST(req: Request) {
-  const s = await requireAdminAny();
+  const s = await requireAdminAny("security:manage");
   if (!s) return fail("Forbidden", 403);
   const me = s.user as any;
   const ip = clientIp(req);

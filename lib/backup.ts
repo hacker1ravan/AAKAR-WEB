@@ -495,6 +495,27 @@ async function batchInsert<T>(items: T[], insertFn: (chunk: T[]) => Promise<unkn
   }
 }
 
+async function batchUpsert<T extends { id: string }>(
+  items: T[],
+  findExistingIds: (ids: string[]) => Promise<Array<{ id: string }>>,
+  createManyFn: (chunk: T[]) => Promise<unknown>,
+  updateOneFn: (id: string, data: Omit<T, "id">) => Promise<unknown>
+) {
+  if (!items.length) return;
+  const existing = new Set((await findExistingIds(items.map((x) => x.id))).map((x) => x.id));
+  const toCreate = items.filter((x) => !existing.has(x.id));
+  const toUpdate = items.filter((x) => existing.has(x.id));
+  if (toCreate.length) await batchInsert(toCreate, createManyFn);
+  for (let i = 0; i < toUpdate.length; i += 25) {
+    await Promise.all(
+      toUpdate.slice(i, i + 25).map((row) => {
+        const { id, ...rest } = row;
+        return updateOneFn(id, rest);
+      })
+    );
+  }
+}
+
 export async function restoreBackupPayload(
   db: PrismaClient,
   payload: BackupPayload,
@@ -545,9 +566,7 @@ export async function restoreBackupPayload(
         await batchInsert(d.auditLogs ?? [], (chunk) => tx.auditLog.createMany({ data: chunk }));
 
         // Keep PostgreSQL autoincrement Order.invoiceNo ahead of the highest restored invoice number
-        await tx.$executeRawUnsafe(
-          `SELECT setval(pg_get_serial_sequence('"Order"', 'invoiceNo'), COALESCE((SELECT MAX("invoiceNo") FROM "Order"), 0) + 1, false)`
-        );
+        await tx.$executeRaw`SELECT setval(pg_get_serial_sequence('"Order"', 'invoiceNo'), COALESCE((SELECT MAX("invoiceNo") FROM "Order"), 0) + 1, false)`;
 
         return {
           siteSettings: d.siteSettings.length,
@@ -569,35 +588,49 @@ export async function restoreBackupPayload(
         };
       }
 
-      // Merge mode: safe idempotent upsert in parent-to-child FK order
-      for (const s of d.siteSettings) {
-        const { id, ...rest } = s;
-        await tx.siteSettings.upsert({ where: { id }, create: s, update: rest });
-      }
-      for (const c of d.categories) {
-        const { id, ...rest } = c;
-        await tx.category.upsert({ where: { id }, create: c, update: rest });
-      }
-      for (const p of d.products) {
-        const { id, ...rest } = p;
-        await tx.product.upsert({ where: { id }, create: p, update: rest });
-      }
-      for (const v of d.variants) {
-        const { id, ...rest } = v;
-        await tx.variant.upsert({ where: { id }, create: v, update: rest });
-      }
-      for (const b of d.banners) {
-        const { id, ...rest } = b;
-        await tx.banner.upsert({ where: { id }, create: b, update: rest });
-      }
-      for (const cp of d.coupons) {
-        const { id, ...rest } = cp;
-        await tx.coupon.upsert({ where: { id }, create: cp, update: rest });
-      }
-      for (const pg of d.pages) {
-        const { id, ...rest } = pg;
-        await tx.page.upsert({ where: { id }, create: pg, update: rest });
-      }
+      // Merge mode: batched createMany for new records + parallel-pipelined updates in parent-to-child FK order
+      await batchUpsert(
+        d.siteSettings,
+        (ids) => tx.siteSettings.findMany({ where: { id: { in: ids } }, select: { id: true } }),
+        (chunk) => tx.siteSettings.createMany({ data: chunk }),
+        (id, data) => tx.siteSettings.update({ where: { id }, data })
+      );
+      await batchUpsert(
+        d.categories,
+        (ids) => tx.category.findMany({ where: { id: { in: ids } }, select: { id: true } }),
+        (chunk) => tx.category.createMany({ data: chunk }),
+        (id, data) => tx.category.update({ where: { id }, data })
+      );
+      await batchUpsert(
+        d.products,
+        (ids) => tx.product.findMany({ where: { id: { in: ids } }, select: { id: true } }),
+        (chunk) => tx.product.createMany({ data: chunk }),
+        (id, data) => tx.product.update({ where: { id }, data })
+      );
+      await batchUpsert(
+        d.variants,
+        (ids) => tx.variant.findMany({ where: { id: { in: ids } }, select: { id: true } }),
+        (chunk) => tx.variant.createMany({ data: chunk }),
+        (id, data) => tx.variant.update({ where: { id }, data })
+      );
+      await batchUpsert(
+        d.banners,
+        (ids) => tx.banner.findMany({ where: { id: { in: ids } }, select: { id: true } }),
+        (chunk) => tx.banner.createMany({ data: chunk }),
+        (id, data) => tx.banner.update({ where: { id }, data })
+      );
+      await batchUpsert(
+        d.coupons,
+        (ids) => tx.coupon.findMany({ where: { id: { in: ids } }, select: { id: true } }),
+        (chunk) => tx.coupon.createMany({ data: chunk }),
+        (id, data) => tx.coupon.update({ where: { id }, data })
+      );
+      await batchUpsert(
+        d.pages,
+        (ids) => tx.page.findMany({ where: { id: { in: ids } }, select: { id: true } }),
+        (chunk) => tx.page.createMany({ data: chunk }),
+        (id, data) => tx.page.update({ where: { id }, data })
+      );
 
       const mergeCounts: Record<string, number> = {
         siteSettings: d.siteSettings.length,
@@ -610,46 +643,62 @@ export async function restoreBackupPayload(
       };
 
       if (payload.scope === "full") {
-        for (const u of d.users ?? []) {
-          const { id, ...rest } = u;
-          await tx.user.upsert({ where: { id }, create: u, update: rest });
-        }
-        for (const a of d.addresses ?? []) {
-          const { id, ...rest } = a;
-          await tx.address.upsert({ where: { id }, create: a, update: rest });
-        }
-        for (const o of d.orders ?? []) {
-          const { id, ...rest } = o;
-          await tx.order.upsert({ where: { id }, create: o, update: rest });
-        }
-        for (const oi of d.orderItems ?? []) {
-          const { id, ...rest } = oi;
-          await tx.orderItem.upsert({ where: { id }, create: oi, update: rest });
-        }
-        for (const oe of d.orderEvents ?? []) {
-          const { id, ...rest } = oe;
-          await tx.orderEvent.upsert({ where: { id }, create: oe, update: rest });
-        }
-        for (const rr of d.returnRequests ?? []) {
-          const { id, ...rest } = rr;
-          await tx.returnRequest.upsert({ where: { id }, create: rr, update: rest });
-        }
-        for (const rv of d.reviews ?? []) {
-          const { id, ...rest } = rv;
-          await tx.review.upsert({ where: { id }, create: rv, update: rest });
-        }
-        for (const w of d.wishlists ?? []) {
-          const { id, ...rest } = w;
-          await tx.wishlist.upsert({ where: { id }, create: w, update: rest });
-        }
-        for (const al of d.auditLogs ?? []) {
-          const { id, ...rest } = al;
-          await tx.auditLog.upsert({ where: { id }, create: al, update: rest });
-        }
-
-        await tx.$executeRawUnsafe(
-          `SELECT setval(pg_get_serial_sequence('"Order"', 'invoiceNo'), COALESCE((SELECT MAX("invoiceNo") FROM "Order"), 0) + 1, false)`
+        await batchUpsert(
+          d.users ?? [],
+          (ids) => tx.user.findMany({ where: { id: { in: ids } }, select: { id: true } }),
+          (chunk) => tx.user.createMany({ data: chunk }),
+          (id, data) => tx.user.update({ where: { id }, data })
         );
+        await batchUpsert(
+          d.addresses ?? [],
+          (ids) => tx.address.findMany({ where: { id: { in: ids } }, select: { id: true } }),
+          (chunk) => tx.address.createMany({ data: chunk }),
+          (id, data) => tx.address.update({ where: { id }, data })
+        );
+        await batchUpsert(
+          d.orders ?? [],
+          (ids) => tx.order.findMany({ where: { id: { in: ids } }, select: { id: true } }),
+          (chunk) => tx.order.createMany({ data: chunk }),
+          (id, data) => tx.order.update({ where: { id }, data })
+        );
+        await batchUpsert(
+          d.orderItems ?? [],
+          (ids) => tx.orderItem.findMany({ where: { id: { in: ids } }, select: { id: true } }),
+          (chunk) => tx.orderItem.createMany({ data: chunk }),
+          (id, data) => tx.orderItem.update({ where: { id }, data })
+        );
+        await batchUpsert(
+          d.orderEvents ?? [],
+          (ids) => tx.orderEvent.findMany({ where: { id: { in: ids } }, select: { id: true } }),
+          (chunk) => tx.orderEvent.createMany({ data: chunk }),
+          (id, data) => tx.orderEvent.update({ where: { id }, data })
+        );
+        await batchUpsert(
+          d.returnRequests ?? [],
+          (ids) => tx.returnRequest.findMany({ where: { id: { in: ids } }, select: { id: true } }),
+          (chunk) => tx.returnRequest.createMany({ data: chunk }),
+          (id, data) => tx.returnRequest.update({ where: { id }, data })
+        );
+        await batchUpsert(
+          d.reviews ?? [],
+          (ids) => tx.review.findMany({ where: { id: { in: ids } }, select: { id: true } }),
+          (chunk) => tx.review.createMany({ data: chunk }),
+          (id, data) => tx.review.update({ where: { id }, data })
+        );
+        await batchUpsert(
+          d.wishlists ?? [],
+          (ids) => tx.wishlist.findMany({ where: { id: { in: ids } }, select: { id: true } }),
+          (chunk) => tx.wishlist.createMany({ data: chunk }),
+          (id, data) => tx.wishlist.update({ where: { id }, data })
+        );
+        await batchUpsert(
+          d.auditLogs ?? [],
+          (ids) => tx.auditLog.findMany({ where: { id: { in: ids } }, select: { id: true } }),
+          (chunk) => tx.auditLog.createMany({ data: chunk }),
+          (id, data) => tx.auditLog.update({ where: { id }, data })
+        );
+
+        await tx.$executeRaw`SELECT setval(pg_get_serial_sequence('"Order"', 'invoiceNo'), COALESCE((SELECT MAX("invoiceNo") FROM "Order"), 0) + 1, false)`;
 
         mergeCounts.users = d.users?.length ?? 0;
         mergeCounts.addresses = d.addresses?.length ?? 0;

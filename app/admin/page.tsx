@@ -18,7 +18,7 @@ function pctChange(curr: number, prev: number): string | null {
 }
 
 export default async function Dashboard() {
-  await requireAdminPage("/admin");
+  await requireAdminPage("/admin", "dashboard:view");
   const settings = await getSettings();
   const t = settings.lowStockThreshold;
 

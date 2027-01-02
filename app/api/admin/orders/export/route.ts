@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { adminRoute, fail } from "@/lib/api";
 import { csvResponse } from "@/lib/csv";
 import { getSettings } from "@/lib/settings";
+import { clientIp, rateLimit } from "@/lib/rateLimit";
 
 const STATUSES = ["pending", "paid", "processing", "shipped", "delivered", "cancelled"];
 const day = (s: string | null, end: boolean) => {
@@ -13,7 +14,11 @@ const day = (s: string | null, end: boolean) => {
 const ist = { timeZone: "Asia/Kolkata" } as const;
 const rs = (p: number) => p / 100;
 
-export const GET = adminRoute(async (req) => {
+export const GET = adminRoute(async (req, { session }) => {
+  const me = session.user as { id?: string };
+  if (!(await rateLimit(`export-orders:${me.id ?? clientIp(req)}`, 15, 900))) {
+    return fail("Too many export requests. Try again shortly.", 429);
+  }
   const q = new URL(req.url).searchParams;
   const from = day(q.get("from"), false);
   const to = day(q.get("to"), true);
@@ -56,4 +61,4 @@ export const GET = adminRoute(async (req) => {
     ]);
   }
   return csvResponse(`orders-${new Date().toISOString().slice(0, 10)}.csv`, rows);
-});
+}, { permission: "orders:export" });

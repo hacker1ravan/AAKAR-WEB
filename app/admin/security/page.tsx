@@ -61,7 +61,7 @@ export default function Security() {
               }, "");
             }}>
               <p className="text-sm">1. Scan this with your authenticator app, or type the key in by hand.</p>
-              <img src={setup.qr} alt="QR code for your authenticator app" className="border" width={220} height={220} />
+              <img src={setup.qr} alt="QR code for your authenticator app" loading="lazy" decoding="async" className="border" width={220} height={220} />
               <p className="text-sm font-mono break-all">{setup.secret}</p>
               <TextField label="2. Type the 6-digit code the app shows" required {...field("code")} />
               <SubmitButton loading={loading}>Turn on</SubmitButton>

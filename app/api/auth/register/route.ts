@@ -1,4 +1,3 @@
-import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { rateLimit, clientIp } from "@/lib/rateLimit";
@@ -6,6 +5,7 @@ import { issueVerification } from "@/lib/verification";
 import { verifyCaptcha } from "@/lib/captcha";
 import { cleanSingleLine } from "@/lib/sanitize";
 import { ok, fail } from "@/lib/api";
+import { hashPassword } from "@/lib/password";
 
 const schema = z.object({
   name: z.string().transform(cleanSingleLine).pipe(z.string().min(1).max(80)),
@@ -24,7 +24,7 @@ export async function POST(req: Request) {
 
   const { name, password } = parsed.data;
   const email = parsed.data.email.toLowerCase();
-  const hash = await bcrypt.hash(password, 10);
+  const hash = await hashPassword(password);
   const existing = await prisma.user.findUnique({ where: { email } });
 
   if (!existing) {

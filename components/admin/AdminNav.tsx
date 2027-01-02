@@ -4,45 +4,51 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 
 import type { AdminQueueCounts } from "@/lib/adminAlerts";
+import { hasPermission, type Permission } from "@/lib/rbac";
 
-type Item = { title: string; href: string; badge?: number };
+type Item = { title: string; href: string; badge?: number; perm: Permission };
 type Group = { label: string; items: Item[] };
 
-export default function AdminNav({ counts }: { counts: AdminQueueCounts }) {
+export default function AdminNav({ counts, role }: { counts: AdminQueueCounts; role: string }) {
   const path = usePathname();
   const [open, setOpen] = useState(false);
 
-  const groups: Group[] = [
+  const rawGroups: Group[] = [
     { label: "Overview", items: [
-      { title: "Dashboard", href: "/admin" },
-      { title: "Alerts", href: "/admin/alerts", badge: counts.alerts },
-      { title: "Sales", href: "/admin/sales" },
+      { title: "Dashboard", href: "/admin", perm: "dashboard:view" },
+      { title: "Alerts", href: "/admin/alerts", badge: counts.alerts, perm: "dashboard:view" },
+      { title: "Sales", href: "/admin/sales", perm: "analytics:view" },
     ] },
     { label: "Catalog", items: [
-      { title: "Products", href: "/admin/products" },
-      { title: "Categories", href: "/admin/categories" },
-      { title: "Low stock", href: "/admin/low-stock", badge: counts.lowStock },
+      { title: "Products", href: "/admin/products", perm: "products:read" },
+      { title: "Categories", href: "/admin/categories", perm: "categories:write" },
+      { title: "Low stock", href: "/admin/low-stock", badge: counts.lowStock, perm: "products:read" },
     ] },
     { label: "Orders", items: [
-      { title: "Orders", href: "/admin/orders", badge: counts.toShip },
-      { title: "Returns", href: "/admin/returns", badge: counts.returnsPending },
-      { title: "Customers", href: "/admin/customers" },
+      { title: "Orders", href: "/admin/orders", badge: counts.toShip, perm: "orders:read" },
+      { title: "Returns", href: "/admin/returns", badge: counts.returnsPending, perm: "returns:read" },
+      { title: "Customers", href: "/admin/customers", perm: "customers:read" },
     ] },
     { label: "Marketing", items: [
-      { title: "Coupons", href: "/admin/coupons" },
-      { title: "Banners", href: "/admin/banners" },
-      { title: "Reviews", href: "/admin/reviews", badge: counts.reviewsPending },
+      { title: "Coupons", href: "/admin/coupons", perm: "coupons:write" },
+      { title: "Banners", href: "/admin/banners", perm: "banners:write" },
+      { title: "Reviews", href: "/admin/reviews", badge: counts.reviewsPending, perm: "reviews:moderate" },
     ] },
     { label: "Content", items: [
-      { title: "Pages", href: "/admin/pages" },
+      { title: "Pages", href: "/admin/pages", perm: "pages:write" },
     ] },
     { label: "System", items: [
-      { title: "Settings", href: "/admin/settings" },
-      { title: "Activity", href: "/admin/activity" },
-      { title: "Backups", href: "/admin/backups" },
-      { title: "Security", href: "/admin/security" },
+      { title: "Settings", href: "/admin/settings", perm: "settings:write" },
+      { title: "Team & Roles", href: "/admin/users", perm: "users:manage" },
+      { title: "Activity", href: "/admin/activity", perm: "activity:view" },
+      { title: "Backups", href: "/admin/backups", perm: "backups:manage" },
+      { title: "Security", href: "/admin/security", perm: "security:manage" },
     ] },
   ];
+
+  const groups = rawGroups
+    .map((g) => ({ ...g, items: g.items.filter((i) => hasPermission(role, i.perm)) }))
+    .filter((g) => g.items.length > 0);
 
   // Longest matching href wins so e.g. /admin/products isn't shadowed by /admin.
   const activeHref = groups
