@@ -10,6 +10,7 @@ import { api } from "@/lib/fetcher";
 import { inr } from "@/lib/format";
 import { useForm, useAction } from "@/lib/hooks";
 import { FormMessage, Section, TextField, CheckField, SubmitButton } from "@/components/ui/fields";
+import TurnstileWidget, { captchaConfigured } from "@/components/TurnstileWidget";
 
 declare global { interface Window { Razorpay: any } }
 
@@ -24,6 +25,8 @@ export default function Checkout() {
   const { values: v, setValues, field } = useForm({
     guestEmail: "", shippingName: "", shippingPhone: "", shippingPincode: "", shippingState: "", shippingAddress: "",
   });
+  const [captchaToken, setCaptchaToken] = useState("");
+  const [resetKey, setResetKey] = useState(0);
   const { run, loading, msg, status: actionStatus } = useAction();
 
   const [saved, setSaved] = useState<Saved[]>([]);
@@ -112,16 +115,23 @@ export default function Checkout() {
       // reuse the same order if the customer retries with identical details
       const sig = JSON.stringify([v, itemsKey, coupon, method]);
       if (pending.current?.sig !== sig) {
+        if (!loggedIn && captchaConfigured && !captchaToken) {
+          throw new Error("Please complete the verification check.");
+        }
         const { guestEmail, ...address } = v;
-        const r = await api("/api/orders", "POST", {
-          ...address,
-          ...(loggedIn ? { saveAddress } : { guestEmail }),
-          couponCode: coupon,
-          paymentMethod: method,
-          items: items.map((i) => ({ variantId: i.variantId, qty: i.qty })),
-        });
-        pending.current = { sig, id: r.orderId, token: r.accessToken };
-        try { sessionStorage.setItem("pendingOrder", JSON.stringify(pending.current)); } catch {}
+        try {
+          const r = await api("/api/orders", "POST", {
+            ...address,
+            ...(loggedIn ? { saveAddress } : { guestEmail, captchaToken }),
+            couponCode: coupon,
+            paymentMethod: method,
+            items: items.map((i) => ({ variantId: i.variantId, qty: i.qty })),
+          });
+          pending.current = { sig, id: r.orderId, token: r.accessToken };
+          try { sessionStorage.setItem("pendingOrder", JSON.stringify(pending.current)); } catch {}
+        } finally {
+          if (!loggedIn) setResetKey((k) => k + 1);
+        }
       }
       const { id: orderId, token } = pending.current!;
       const clearPending = () => {
@@ -298,6 +308,7 @@ export default function Checkout() {
           </Section>
         )}
 
+        {!loggedIn && <TurnstileWidget onToken={setCaptchaToken} resetKey={resetKey} />}
         <FormMessage msg={msg} status={actionStatus} />
         <SubmitButton loading={loading} disabled={!quote || blocked}>
           {method === "cod" ? `Place order (pay ${inr(grand)} on delivery)` : `Pay ${inr(grand)}`}

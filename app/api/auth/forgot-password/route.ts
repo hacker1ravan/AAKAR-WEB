@@ -4,9 +4,14 @@ import { prisma } from "@/lib/prisma";
 import { sendMail } from "@/lib/mailer";
 import { getSettings } from "@/lib/settings";
 import { rateLimit, clientIp } from "@/lib/rateLimit";
+import { verifyCaptcha } from "@/lib/captcha";
 import { ok, fail } from "@/lib/api";
 
-const schema = z.object({ email: z.string().email() });
+const schema = z.object({
+  email: z.string().trim().email(),
+  website: z.string().max(0).optional().default(""),
+  captchaToken: z.string().optional(),
+});
 const hash = (t: string) => crypto.createHash("sha256").update(t).digest("hex");
 
 // Same answer whether or not the email exists, so nobody can check who has an account.
@@ -15,6 +20,7 @@ export async function POST(req: Request) {
 
   const p = schema.safeParse(await req.json().catch(() => null));
   if (!p.success) return fail("Enter a valid email");
+  if (!(await verifyCaptcha(p.data.captchaToken, req))) return fail("Please complete the verification check.");
 
   const user = await prisma.user.findUnique({ where: { email: p.data.email.toLowerCase() } });
   if (user && user.role !== "guest" && user.role !== "deleted") {

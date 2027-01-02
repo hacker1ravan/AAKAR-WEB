@@ -3,12 +3,13 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { rateLimit } from "@/lib/rateLimit";
+import { stripControlChars } from "@/lib/sanitize";
 import { ok, fail } from "@/lib/api";
 
 const schema = z.object({
-  productId: z.string().min(1),
+  productId: z.string().min(1).max(100),
   rating: z.number().int().min(1).max(5),
-  comment: z.string().trim().min(3).max(500),
+  comment: z.string().transform((v) => stripControlChars(v, true)).pipe(z.string().min(3).max(500)),
 });
 
 export async function POST(req: Request) {

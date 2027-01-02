@@ -1,14 +1,21 @@
 import crypto from "crypto";
 import { markOrderPaid } from "@/lib/orders";
 
+const MAX_WEBHOOK_BYTES = 256 * 1024;
+
 // backup confirmation: still works if the customer pays and closes the tab
 export async function POST(req: Request) {
-  const raw = await req.text();
   // Refuse rather than validate against an empty-key HMAC if the webhook secret is missing.
   const secret = process.env.RAZORPAY_WEBHOOK_SECRET;
   if (!secret) return new Response("Webhook not configured", { status: 500 });
 
-  const sig = Buffer.from(req.headers.get("x-razorpay-signature") ?? "");
+  const sigHeader = (req.headers.get("x-razorpay-signature") ?? "").trim();
+  if (!sigHeader || sigHeader.length > 256) return new Response("Bad signature", { status: 400 });
+
+  const raw = await req.text();
+  if (raw.length > MAX_WEBHOOK_BYTES) return new Response("Payload too large", { status: 413 });
+
+  const sig = Buffer.from(sigHeader);
   const expected = Buffer.from(
     crypto.createHmac("sha256", secret).update(raw).digest("hex")
   );

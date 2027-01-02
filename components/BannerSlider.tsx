@@ -3,11 +3,14 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { cld, cldSet } from "@/lib/img";
 
+import { safeHref } from "@/lib/sanitize";
+
 type B = { id: string; imageUrl: string; title: string; subtitle: string; buttonText: string; linkUrl: string };
 
 function Wrap({ href, className, children }: { href: string; className: string; children: React.ReactNode }) {
-  if (href.startsWith("/")) return <Link href={href} className={className}>{children}</Link>;
-  if (href) return <a href={href} target="_blank" rel="noopener noreferrer" className={className}>{children}</a>;
+  const safe = safeHref(href);
+  if (safe.startsWith("/")) return <Link href={safe} className={className}>{children}</Link>;
+  if (safe) return <a href={safe} target="_blank" rel="noopener noreferrer" className={className}>{children}</a>;
   return <div className={className}>{children}</div>;
 }
 

@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { getCategoriesCached } from "@/lib/catalog";
 import Link from "next/link";
 import ProductCard from "@/components/ProductCard";
 import { ButtonLink } from "@/components/ui/Button";
@@ -32,7 +33,7 @@ export default async function Products({ searchParams }: { searchParams: Promise
   const max = paise(sp.max);
 
   // Products in a switched-off category are not for sale, so keep them out of the listing too.
-  const cats = await prisma.category.findMany({ orderBy: [{ position: "asc" }, { name: "asc" }] });
+  const cats = await getCategoriesCached();
   const activeCats = cats.filter((c) => c.active);
   const inactiveCatNames = cats.filter((c) => !c.active).map((c) => c.name);
 
@@ -55,11 +56,29 @@ export default async function Products({ searchParams }: { searchParams: Promise
   const orderBy: Prisma.ProductOrderByWithRelationInput =
     sp.sort === "price_asc" ? { price: "asc" } : sp.sort === "price_desc" ? { price: "desc" } : { createdAt: "desc" };
 
-  const total = await prisma.product.count({ where });
+  const requestedPage = Math.max(1, Math.floor(Number(sp.page)) || 1);
+  const [total, initialProducts] = await Promise.all([
+    prisma.product.count({ where }),
+    prisma.product.findMany({
+      where,
+      orderBy: [orderBy, { id: "asc" }],
+      include: { variants: { select: { id: true, stock: true } } },
+      skip: (requestedPage - 1) * PAGE_SIZE,
+      take: PAGE_SIZE,
+    }),
+  ]);
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
-  const page = Math.min(Math.max(1, Math.floor(Number(sp.page)) || 1), pages);
-
-  const products = await prisma.product.findMany({ where, orderBy: [orderBy, { id: "asc" }], include: { variants: true }, skip: (page - 1) * PAGE_SIZE, take: PAGE_SIZE });
+  const page = Math.min(requestedPage, pages);
+  const products =
+    page === requestedPage
+      ? initialProducts
+      : await prisma.product.findMany({
+          where,
+          orderBy: [orderBy, { id: "asc" }],
+          include: { variants: { select: { id: true, stock: true } } },
+          skip: (page - 1) * PAGE_SIZE,
+          take: PAGE_SIZE,
+        });
 
   return (
     <main className="max-w-6xl mx-auto p-4">
@@ -87,7 +106,7 @@ export default async function Products({ searchParams }: { searchParams: Promise
         <button className="btn btn-dark col-span-2 md:col-span-8">Apply filters</button>
       </form>
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        {products.map((p) => <ProductCard key={p.id} p={p} />)}
+        {products.map((p, idx) => <ProductCard key={p.id} p={p} priority={idx < 4} />)}
       </div>
       {!products.length && <p className="text-center py-12">No products found. Try removing a filter.</p>}
 

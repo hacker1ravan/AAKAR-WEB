@@ -29,10 +29,10 @@ Concretely, a "UI/UX improvement" may touch: Tailwind/`className` values, `app/g
 ```
 app/            Routes (App Router): (store) storefront, admin, auth pages, api/
 components/     React components: storefront (root), admin/, ui/ primitives
-lib/            Business logic & server helpers (pricing, auth, mail, prisma, …)
-prisma/         schema.prisma + migrations/ + seeds
-middleware.ts   Protects /admin/** (role=admin, optional 2FA gate)
-next.config.ts  Security headers (CSP report-only), image config
+lib/            Business logic & server helpers (pricing, catalog cache, auth, mail, prisma, …)
+prisma/         schema.prisma + migrations/ + seeds + rls.sql (opt-in PostgreSQL RLS script)
+middleware.ts   Enforces HTTPS (prod), API CORS/same-origin guard, and /admin/** auth/2FA/noindex
+next.config.ts  Enforced CSP, CORP/COOP/HSTS/noindex headers, image config, production hard-defaults
 app/globals.css Design system: tokens, .btn/.chip/.card, utilities, keyframes
 app/layout.tsx  Root layout — injects admin-editable brand tokens onto <body>
 ```
@@ -57,7 +57,7 @@ app/layout.tsx  Root layout — injects admin-editable brand tokens onto <body>
 /return-policy         (store)/return-policy/page.tsx
 ```
 
-### Admin — `app/admin/` (wrapped by `app/admin/layout.tsx`; protected by `middleware.ts`)
+### Admin — `app/admin/` (wrapped by `app/admin/layout.tsx`; protected by `middleware.ts` + server-side `requireAdminPage`)
 ```
 /admin                 admin/page.tsx              Dashboard (Charts)
 /admin/products        + products/new, products/[id], ProductForm.tsx
@@ -95,11 +95,11 @@ webhooks/    razorpay                     (payment backstop, HMAC-verified)
              phonepe                      (payment backstop, SDK validateCallback)
 cron/        expire-orders               → lib/expiry (release stock on unpaid orders)
 admin/       products, categories, banners, coupons, orders(+[id],export), customers(+export),
-             returns(+[id]), reviews(+[id]), pages/[slug], variants/[id], settings, upload (Cloudinary),
-             low-stock, activity, security/(setup|enable|disable|recovery)   (all requireAdmin)
+             returns(+[id]), reviews(+[id]), pages/[slug], variants/[id], settings, upload (Cloudinary + magic-byte check),
+             low-stock, activity, security/(setup|enable|disable|recovery)   (all requireAdmin / requireAdminAny)
 invoice/[id]/pdf
 ```
-Guards: `lib/requireUser.ts`, `lib/requireAdmin.ts`, `lib/orderAccess.ts` (owner | admin | token). Params typing: `lib/api.ts` (Next 15 Promise params). Validation: `lib/schemas.ts` (zod).
+Guards: `lib/requireUser.ts`, `lib/requireAdmin.ts`, `lib/orderAccess.ts` (owner | admin | token). Params typing: `lib/api.ts` (Next 15 Promise params). Validation: `lib/schemas.ts` (zod) + `lib/sanitize.ts`. CAPTCHA: `lib/captcha.ts` + `components/TurnstileWidget.tsx` (dormant until `TURNSTILE_*` env keys are set).
 
 ---
 
@@ -115,7 +115,7 @@ Storefront (root):
   HeartButton, WishlistProvider                        Wishlist
   Reviews, ReviewForm · SizeChart · PincodeCheck · StateSelect
   OrderView, OrderActions, ReturnForm, PrintButton
-  WhatsAppButton · ConsentAnalytics, CookieSettings    FAB / consent
+  TurnstileWidget · WhatsAppButton · ConsentAnalytics, CookieSettings    CAPTCHA / FAB / consent
 
 admin/ : AdminNav (sidebar + mobile drawer), Charts, DataTable, ExportOrders, StatusBadge
 ui/    : Button (ButtonLink + variants), Card, Badge, fields (TextField/ColorField/ImageField/FormMessage)
@@ -169,7 +169,7 @@ flowchart LR
 ```
 The order is created first (status `pending`); the **gateway is chosen at the payment step**, not at order creation, so `paymentMethod` stays `online`/`cod` and pricing/expiry/COD logic is gateway-agnostic. `lib/pricing.ts` computes subtotal/coupon/shipping/COD/total and is imported by `checkout/quote`, `orders`, `pincode`. Razorpay: HMAC in `lib/crypto.ts`, client created lazily in `lib/razorpay.ts`, in-page modal. PhonePe: `lib/phonepe.ts` (lazy `pg-sdk-node` Standard Checkout v2, sandbox unless `PHONEPE_ENV=production`), redirect flow, `lib/orders.markOrderPaidPhonePe` mirrors `markOrderPaid`. Both gateways are dormant until their env keys are set. Unpaid orders expire via `api/cron/expire-orders` → `lib/expiry.ts` (releases stock).
 
-**Auth / admin gate:** NextAuth credentials → optional 2FA (`lib/auth.ts`, `lib/totp.ts`). `middleware.ts` guards `/admin/**` (role=admin; if `ADMIN_REQUIRE_2FA=1`, non-2FA admins are forced to `/admin/security`). Server routes re-check via `lib/requireAdmin`.
+**Auth / admin gate:** NextAuth credentials → optional 2FA (`lib/auth.ts`, `lib/totp.ts`). `middleware.ts` guards `/admin/**` (role=admin; if `ADMIN_REQUIRE_2FA=1`, non-2FA admins are forced to `/admin/security`) and locks down `/api/**` CORS/same-origin. Server pages re-check via `lib/requireAdmin.requireAdminPage` and routes via `lib/requireAdmin.requireAdmin`.
 
 **Returns/refunds:** `api/returns` creates one ReturnRequest/order; admin resolves in `api/admin/returns/[id]` (refund is full-order-total only). Cancelling a paid order restocks but does **not** auto-refund (admin nudged to refund manually in the payment gateway — Razorpay or PhonePe).
 
@@ -182,14 +182,15 @@ The order is created first (status `pending`); the **gateway is chosen at the pa
 | File | Responsibility |
 |---|---|
 | `pricing.ts` | **Totals**: subtotal, coupon, shipping, COD fee, total. Rejects inactive-category lines. |
+| `catalog.ts` | Cross-request `unstable_cache` catalog/banner/review helpers + `revalidateCatalog`. |
 | `prisma.ts` | Prisma client singleton. |
 | `auth.ts`, `totp.ts`, `crypto.ts` | NextAuth config + 2FA + secret encryption/HMAC. |
-| `requireUser.ts`, `requireAdmin.ts`, `orderAccess.ts` | Access guards. |
-| `schemas.ts`, `api.ts`, `safeNext.ts` | zod validation, route-param typing, safe redirects. |
+| `requireUser.ts`, `requireAdmin.ts`, `orderAccess.ts` | Access guards (API + RSC admin pages). |
+| `schemas.ts`, `sanitize.ts`, `captcha.ts`, `api.ts`, `safeNext.ts` | zod validation, control-char/URL sanitization, Turnstile CAPTCHA, route-param typing, safe redirects. |
 | `razorpay.ts`, `phonepe.ts`, `pricing.ts`, `gst.ts`, `invoice.ts`, `invoicePdf.ts` | Payment gateways (Razorpay client; PhonePe `pg-sdk-node` client), GST (CGST/SGST/IGST), invoices/PDF. |
-| `img.ts`, `cloudinary.ts` | Cloudinary URLs (used by `Photo`). |
+| `img.ts`, `cloudinary.ts` | Cloudinary URLs (used by `Photo`) + secure Cloudinary client. |
 | `mailer.ts`, `verification.ts`, `token.ts`, `monitor.ts` | Email transport (Brevo/Zoho via `EMAIL_PROVIDER` + fallback; templates untouched), email-verification links, random tokens, error alerts. |
-| `settings.ts`, `pages.ts`, `couriers.ts`, `constants.ts`, `format.ts`, `csv.ts`, `customers.ts` | Settings row, CMS, courier tracking links, constants, IST dates, CSV export, customer aggregation. |
+| `settings.ts`, `pages.ts`, `couriers.ts`, `constants.ts`, `format.ts`, `csv.ts`, `customers.ts` | Cached settings/CMS with tag invalidation, courier tracking links, constants, IST dates, CSV export, customer aggregation. |
 | `stock.ts`, `expiry.ts`, `orders.ts`, `rateLimit.ts`, `hooks.ts`, `fetcher.ts` | Low-stock alerts, order expiry, order helpers, rate limiting; client `useForm`/`useAction`, `fetcher`. |
 
 ---

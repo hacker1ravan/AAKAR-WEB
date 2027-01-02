@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
+import { requireAdminPage } from "@/lib/requireAdmin";
 import { inr } from "@/lib/format";
 import { PAID_STATUSES } from "@/lib/constants";
 import { BarChart, HBars } from "@/components/admin/Charts";
@@ -9,6 +10,7 @@ export const dynamic = "force-dynamic";
 const ist = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
 
 export default async function Sales({ searchParams }: { searchParams: Promise<{ days?: string }> }) {
+  await requireAdminPage("/admin/sales");
   const sp = await searchParams;
   const days = [7, 30, 90].includes(Number(sp.days)) ? Number(sp.days) : 30;
 

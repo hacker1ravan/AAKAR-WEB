@@ -1,8 +1,12 @@
 import crypto from "crypto";
 import { NextResponse } from "next/server";
 import { markOrderPaid } from "@/lib/orders";
+import { rateLimit, clientIp } from "@/lib/rateLimit";
 
 export async function POST(req: Request) {
+  if (!(await rateLimit(`payverify:${clientIp(req)}`, 30, 600)))
+    return NextResponse.json({ error: "Too many attempts. Please wait a moment." }, { status: 429 });
+
   const body = await req.json().catch(() => null);
   const razorpay_order_id = body?.razorpay_order_id;
   const razorpay_payment_id = body?.razorpay_payment_id;
@@ -10,7 +14,13 @@ export async function POST(req: Request) {
   if (
     typeof razorpay_order_id !== "string" ||
     typeof razorpay_payment_id !== "string" ||
-    typeof razorpay_signature !== "string"
+    typeof razorpay_signature !== "string" ||
+    !razorpay_order_id ||
+    !razorpay_payment_id ||
+    !razorpay_signature ||
+    razorpay_order_id.length > 200 ||
+    razorpay_payment_id.length > 200 ||
+    razorpay_signature.length > 200
   )
     return NextResponse.json({ error: "Invalid payment details" }, { status: 400 });
 

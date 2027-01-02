@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { adminRoute, ok, fail } from "@/lib/api";
 import { rateLimit, clientIp } from "@/lib/rateLimit";
 import { productSchema } from "@/lib/schemas";
+import { revalidateCatalog } from "@/lib/catalog";
 
 export const GET = async (req: Request, ctx: { params: Promise<{ id: string }> }) => {
   if (!(await rateLimit(`product:${clientIp(req)}`, 120, 600)))
@@ -49,6 +50,7 @@ export const PUT = adminRoute(async (_, { params, body }) => {
       },
     }),
   ]);
+  revalidateCatalog({ products: true, productIds: [params.id] });
   return ok(await prisma.product.findUnique({ where: { id: params.id }, include: { variants: true } }));
 }, productSchema);
 
@@ -65,7 +67,9 @@ export const PATCH = adminRoute(async (_, { params, body }) => {
   const price = body.price ?? cur.price;
   const compare = body.comparePrice ?? cur.comparePrice;
   if (compare !== 0 && compare <= price) return fail("MRP must be higher than the selling price");
-  return ok(await prisma.product.update({ where: { id: params.id }, data: body }));
+  const updated = await prisma.product.update({ where: { id: params.id }, data: body });
+  revalidateCatalog({ products: true, productIds: [params.id] });
+  return ok(updated);
 }, patchSchema);
 
 export const DELETE = adminRoute(async (_, { params }) => {
@@ -75,5 +79,6 @@ export const DELETE = adminRoute(async (_, { params }) => {
     prisma.variant.deleteMany({ where: { productId: params.id } }),
     prisma.product.delete({ where: { id: params.id } }),
   ]);
+  revalidateCatalog({ products: true, productIds: [params.id], reviewProductId: params.id });
   return ok();
 });

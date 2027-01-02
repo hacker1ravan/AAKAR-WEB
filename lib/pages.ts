@@ -1,4 +1,5 @@
 import { cache } from "react";
+import { unstable_cache, revalidateTag } from "next/cache";
 import { prisma } from "./prisma";
 import { getSettings } from "./settings";
 
@@ -97,8 +98,7 @@ Email ${e} within [48 hours] of delivery with photos and we will make it right.`
   return text[slug];
 }
 
-// The page and its metadata can ask for a missing page at the same moment, so creating it must never fail.
-export const getPage = cache(async (slug: string) => {
+export async function getFreshPage(slug: string) {
   if (!Object.hasOwn(PAGE_TITLES, slug)) return null;
   const existing = await prisma.page.findUnique({ where: { slug } });
   if (existing) return existing;
@@ -109,4 +109,17 @@ export const getPage = cache(async (slug: string) => {
   } catch {
     return prisma.page.findUniqueOrThrow({ where: { slug } });
   }
-});
+}
+
+// The page and its metadata can ask for a missing page at the same moment, so creating it must never fail.
+export const getPage = cache((slug: string) =>
+  unstable_cache(() => getFreshPage(slug), ["store-page", slug], {
+    revalidate: 300,
+    tags: ["pages", `page:${slug}`],
+  })()
+);
+
+export function revalidatePage(slug: string) {
+  revalidateTag("pages");
+  revalidateTag(`page:${slug}`);
+}

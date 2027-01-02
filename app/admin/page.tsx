@@ -1,12 +1,14 @@
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { getSettings } from "@/lib/settings";
+import { requireAdminPage } from "@/lib/requireAdmin";
 import { inr } from "@/lib/format";
 import { PAID_STATUSES } from "@/lib/constants";
 
 export const dynamic = "force-dynamic";
 
 export default async function Dashboard() {
+  await requireAdminPage("/admin");
   const t = (await getSettings()).lowStockThreshold;
   const [orders, toShip, revenue, returns, low] = await Promise.all([
     prisma.order.count({ where: { status: { in: PAID_STATUSES } } }),

@@ -61,7 +61,7 @@ export default function SettingsPage() {
       </Section>
 
       <Section title="Branding">
-        <ImageField label="Store logo" hint="Shown in the site header, emails and invoices. A PNG or SVG with a transparent background, about 400 wide by 100 high, works best. Click Save settings after uploading." {...field("logoUrl")} />
+        <ImageField label="Store logo" hint="Shown in the site header, emails and invoices. A PNG or WebP with a transparent background, about 400 wide by 100 high, works best. Click Save settings after uploading." {...field("logoUrl")} />
         <ImageField label="Favicon (the small icon in the browser tab)" hint="A square image, at least 64 x 64 pixels (PNG works best). Click Save settings after uploading; browsers can take a while to show a new favicon." {...field("faviconUrl")} />
         <ColorField label="Primary colour" {...field("primaryColor")} />
         <ColorField label="Secondary colour" {...field("secondaryColor")} />

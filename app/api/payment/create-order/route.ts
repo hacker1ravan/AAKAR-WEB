@@ -11,9 +11,12 @@ export async function POST(req: Request) {
   // (a real customer hits this a few times); blocks scripted abuse of Razorpay order creation.
   if (!(await rateLimit(`payinit:${clientIp(req)}`, 30, 600)))
     return fail("Too many attempts. Please wait a moment and try again.", 429);
-  const body = await req.json().catch(() => ({}));
+  const rawBody = await req.json().catch(() => null);
+  const body = rawBody && typeof rawBody === "object" ? (rawBody as Record<string, unknown>) : {};
+  const orderId = typeof body.orderId === "string" ? body.orderId : "";
+  if (!orderId || orderId.length > 100) return fail("Order not found", 404);
   const order = await prisma.order.findUnique({
-    where: { id: String(body.orderId) },
+    where: { id: orderId },
     include: { user: { select: { email: true } } },
   });
   // The owner, or a guest holding the order's private token

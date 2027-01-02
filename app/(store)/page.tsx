@@ -1,6 +1,6 @@
 import Link from "next/link";
-import { prisma } from "@/lib/prisma";
 import { getSettings } from "@/lib/settings";
+import { getCategoriesCached, getHomeProductsCached, getLiveBannersCached } from "@/lib/catalog";
 import ProductCard from "@/components/ProductCard";
 import BannerSlider from "@/components/BannerSlider";
 import HeroEditorial from "@/components/HeroEditorial";
@@ -8,30 +8,14 @@ import Photo from "@/components/Photo";
 
 export default async function Home() {
   const now = new Date();
-  // Products in a switched-off category are not for sale, so keep them out of the home page too.
-  const allCats = await prisma.category.findMany({ orderBy: [{ position: "asc" }, { name: "asc" }] });
-  const cats = allCats.filter((c) => c.active);
-  const inactiveCatNames = allCats.filter((c) => !c.active).map((c) => c.name);
-
-  const [s, banners, products] = await Promise.all([
+  const [s, allCats, banners, products] = await Promise.all([
     getSettings(),
-    prisma.banner.findMany({
-      where: {
-        active: true,
-        AND: [
-          { OR: [{ startsAt: null }, { startsAt: { lte: now } }] },
-          { OR: [{ endsAt: null }, { endsAt: { gte: now } }] },
-        ],
-      },
-      orderBy: [{ position: "asc" }, { id: "desc" }],
-    }),
-    prisma.product.findMany({
-      where: { active: true, ...(inactiveCatNames.length ? { NOT: { category: { in: inactiveCatNames } } } : {}) },
-      include: { variants: true },
-      orderBy: { createdAt: "desc" },
-      take: 8,
-    }),
+    getCategoriesCached(),
+    getLiveBannersCached(now),
+    getHomeProductsCached(),
   ]);
+  // Products in a switched-off category are not for sale, so keep them out of the home page too.
+  const cats = allCats.filter((c) => c.active);
 
   // Editorial hero image for the no-banner fallback: feature the newest product,
   // or a category image, so the landing page looks finished out of the box.

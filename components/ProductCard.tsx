@@ -5,7 +5,7 @@ import Badge from "./ui/Badge";
 import { discountPct } from "@/lib/format";
 import Photo from "./Photo";
 
-export default function ProductCard({ p }: { p: any }) {
+export default function ProductCard({ p, priority = false }: { p: any; priority?: boolean }) {
   const inStock = p.variants.some((v: any) => v.stock > 0);
   const off = discountPct(p.price, p.comparePrice);
   const isNew = p.createdAt && Date.now() - new Date(p.createdAt).getTime() < 14 * 86400000;
@@ -21,6 +21,7 @@ export default function ProductCard({ p }: { p: any }) {
             src={p.images[0]}
             alt={p.name}
             width={500}
+            priority={priority}
             sizes="(min-width: 768px) 25vw, 50vw"
             className="h-full w-full object-cover transition duration-700 ease-out group-hover:scale-[1.06]"
           />

@@ -2,6 +2,8 @@ import { phonepe } from "@/lib/phonepe";
 import { markOrderPaidPhonePe } from "@/lib/orders";
 import { reportError } from "@/lib/monitor";
 
+const MAX_WEBHOOK_BYTES = 256 * 1024;
+
 // Backup confirmation: still works if the customer pays and closes the tab before the return page loads.
 // The username/password are whatever you configure for this webhook in the PhonePe dashboard.
 export async function POST(req: Request) {
@@ -9,8 +11,11 @@ export async function POST(req: Request) {
   const password = process.env.PHONEPE_WEBHOOK_PASSWORD;
   if (!username || !password) return new Response("Webhook not configured", { status: 500 });
 
+  const authorization = (req.headers.get("authorization") ?? "").trim();
+  if (!authorization || authorization.length > 512) return new Response("Unauthorized", { status: 401 });
+
   const raw = await req.text();
-  const authorization = req.headers.get("authorization") ?? "";
+  if (raw.length > MAX_WEBHOOK_BYTES) return new Response("Payload too large", { status: 413 });
 
   try {
     // Throws if the callback is not authentic.

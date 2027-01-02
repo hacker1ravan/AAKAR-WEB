@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { adminRoute, ok, fail } from "@/lib/api";
 import { categorySchema } from "@/lib/schemas";
+import { revalidateCatalog } from "@/lib/catalog";
 
 export const PUT = adminRoute(async (_, { params, body }) => {
   const old = await prisma.category.findUnique({ where: { id: params.id } });
@@ -13,6 +14,7 @@ export const PUT = adminRoute(async (_, { params, body }) => {
     prisma.category.update({ where: { id: old.id }, data: body }),
     prisma.product.updateMany({ where: { category: old.name }, data: { category: body.name } }),
   ]);
+  revalidateCatalog({ categories: true, products: true });
   return ok(cat);
 }, categorySchema);
 
@@ -38,5 +40,6 @@ export const DELETE = adminRoute(async (req, { params }) => {
   });
 
   if (res.status !== 200) return fail(res.error, res.status);
+  revalidateCatalog({ categories: true, products: true });
   return ok();
 });

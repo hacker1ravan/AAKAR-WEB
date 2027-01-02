@@ -2,7 +2,7 @@ import Link from "next/link";
 import ReviewForm from "./ReviewForm";
 import { fmtDate } from "@/lib/format";
 
-type R = { id: string; userName: string; rating: number; comment: string; createdAt: Date };
+type R = { id: string; userName: string; rating: number; comment: string; createdAt: Date | string };
 const stars = (n: number) => "★".repeat(n) + "☆".repeat(5 - n);
 
 export default function Reviews({

@@ -5,12 +5,15 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { api } from "@/lib/fetcher";
 import { FormMessage } from "@/components/ui/fields";
+import TurnstileWidget, { captchaConfigured } from "@/components/TurnstileWidget";
 
 export default function LoginForm({ next, verified }: { next: string; verified: boolean }) {
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
+  const [captchaToken, setCaptchaToken] = useState("");
+  const [resetKey, setResetKey] = useState(0);
   const [needCode, setNeedCode] = useState(false);
   const [error, setError] = useState("");
   const [notVerified, setNotVerified] = useState(false);
@@ -19,17 +22,28 @@ export default function LoginForm({ next, verified }: { next: string; verified: 
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (!needCode && captchaConfigured && !captchaToken) {
+      setError("Please complete the verification check.");
+      return;
+    }
     setLoading(true);
     setError("");
     setInfo("");
     setNotVerified(false);
     let res;
     try {
-      res = await signIn("credentials", { email, password, code: needCode ? code : "", redirect: false });
+      res = await signIn("credentials", {
+        email,
+        password,
+        code: needCode ? code : "",
+        captchaToken: needCode ? "" : captchaToken,
+        redirect: false,
+      });
     } catch {
       setError("Could not reach the server. Please try again.");
       return;
     } finally {
+      if (!needCode) setResetKey((k) => k + 1);
       setLoading(false);
     }
     if (res?.error === "EMAIL_NOT_VERIFIED") {
@@ -77,6 +91,7 @@ export default function LoginForm({ next, verified }: { next: string; verified: 
           <input className="input mt-1" type="password" autoComplete="current-password"
             value={password} onChange={(e) => setPassword(e.target.value)} readOnly={needCode} required />
         </label>
+        {!needCode && <TurnstileWidget onToken={setCaptchaToken} resetKey={resetKey} />}
         {needCode && (
           <div className="space-y-2">
             <label className="block text-sm font-medium text-[var(--ink)]">
@@ -88,7 +103,7 @@ export default function LoginForm({ next, verified }: { next: string; verified: 
             <button
               type="button"
               className="btn btn-link btn-sm"
-              onClick={() => { setNeedCode(false); setCode(""); setError(""); setInfo(""); }}
+              onClick={() => { setNeedCode(false); setCode(""); setError(""); setInfo(""); setResetKey((k) => k + 1); }}
             >
               Use a different account
             </button>

@@ -6,6 +6,7 @@ import { rateLimit, clientIp } from "./rateLimit";
 import { audit } from "./audit";
 import { decrypt } from "./crypto";
 import { verifyTotp, hashRecovery } from "./totp";
+import { verifyCaptcha } from "./captcha";
 
 const ADMIN_SESSION_SECONDS = 12 * 3600; // admins must log in again after 12 hours
 
@@ -34,6 +35,7 @@ async function secondFactorOk(user: { id: string; totpSecret: string | null; tot
 }
 
 export const authOptions: NextAuthOptions = {
+  debug: false,
   session: { strategy: "jwt", maxAge: 14 * 24 * 60 * 60 }, // logged out after 14 days
   pages: { signIn: "/login" },
   providers: [
@@ -42,14 +44,19 @@ export const authOptions: NextAuthOptions = {
         email: { type: "email" },
         password: { type: "password" },
         code: { type: "text" },
+        captchaToken: { type: "text" },
       },
       async authorize(creds, req) {
         if (!creds?.email || !creds?.password) return null;
         const email = creds.email.trim().toLowerCase();
         const ip = clientIp(req as any);
+        if (!(await rateLimit(`login-ip:${ip}`, 30, 900)))
+          throw new Error("Too many attempts. Please try again in 15 minutes.");
         const key = `login:${ip}:${email}`;
         if (!(await rateLimit(key, 8, 900)))
           throw new Error("Too many attempts. Please try again in 15 minutes.");
+        if (!creds.code?.trim() && !(await verifyCaptcha(creds.captchaToken, req as any)))
+          throw new Error("Please complete the verification check.");
 
         const user = await prisma.user.findUnique({ where: { email } });
         if (!user || user.role === "guest" || user.role === "deleted") return null; // no password to check

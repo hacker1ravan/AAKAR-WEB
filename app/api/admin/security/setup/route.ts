@@ -2,13 +2,14 @@ import QRCode from "qrcode";
 import { prisma } from "@/lib/prisma";
 import { requireAdminAny } from "@/lib/requireAdmin";
 import { getSettings } from "@/lib/settings";
-import { rateLimit } from "@/lib/rateLimit";
+import { rateLimit, clientIp } from "@/lib/rateLimit";
+import { audit } from "@/lib/audit";
 import { encrypt } from "@/lib/crypto";
 import { newSecret, totpUri } from "@/lib/totp";
 import { ok, fail } from "@/lib/api";
 
 // Step 1 of switching on two-factor login: make a secret and show it as a QR code.
-export async function POST() {
+export async function POST(req: Request) {
   const s = await requireAdminAny();
   if (!s) return fail("Forbidden", 403);
   const me = s.user as any;
@@ -23,6 +24,7 @@ export async function POST() {
     data: { totpSecret: encrypt(secret), totpLastStep: 0 },
   });
   if (updated.count !== 1) return fail("Two-factor login is already on. Turn it off first to set it up again.", 409);
+  await audit({ actor: me, action: "two-factor setup started", ip: clientIp(req) });
   const url = totpUri(secret, u.email, (await getSettings()).siteName);
   return ok({ secret, otpauthUrl: url, qr: await QRCode.toDataURL(url, { margin: 1, width: 220 }) });
 }
