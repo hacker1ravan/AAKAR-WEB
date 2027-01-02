@@ -200,7 +200,7 @@ The order is created first (status `pending`); the **gateway is chosen at the pa
 | `razorpay.ts`, `phonepe.ts`, `pricing.ts`, `gst.ts`, `invoice.ts`, `invoicePdf.ts` | Payment gateways (Razorpay client; PhonePe `pg-sdk-node` client, circuit-broken & timeout-guarded), GST (CGST/SGST/IGST), invoices/PDF. |
 | `img.ts`, `cloudinary.ts` | Cloudinary URLs (`f_auto,q_auto` WebP/AVIF negotiation, used by `Photo`) + secure Cloudinary WebP upload client. |
 | `mailer.ts`, `verification.ts`, `token.ts`, `monitor.ts` | Email transport (Brevo/Zoho via `EMAIL_PROVIDER` + fallback + async job queue; templates untouched), email-verification links, random tokens, structured error alerts. |
-| `settings.ts`, `pages.ts`, `couriers.ts`, `constants.ts`, `format.ts`, `csv.ts`, `customers.ts` | Cached settings/CMS with Redis + tag invalidation, courier tracking links, constants, IST dates, CSV export, DB-paginated customer aggregation. |
+| `settings.ts`, `pages.ts`, `couriers.ts`, `constants.ts`, `format.ts`, `csv.ts`, `customers.ts` | Cached settings/CMS with Redis + tag invalidation + `resolveSiteUrl` HTTPS fallback, courier tracking links, constants, IST dates, CSV export, DB-paginated customer aggregation. |
 | `stock.ts`, `expiry.ts`, `orders.ts`, `rateLimit.ts`, `hooks.ts`, `fetcher.ts` | Low-stock alerts, stateless-leased order expiry, batched order helpers, Redis-backed (+ Postgres fallback) rate limiting; client `useForm`/`useAction`/`useDebouncedValue`, `fetcher` (with `AbortSignal` + idempotency keys). |
 
 ---

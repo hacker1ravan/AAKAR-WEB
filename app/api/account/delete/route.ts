@@ -6,12 +6,13 @@ import { audit } from "@/lib/audit";
 import { newToken } from "@/lib/token";
 import { ok, fail } from "@/lib/api";
 import { hashPassword, verifyPassword } from "@/lib/password";
+import { withApiHandler } from "@/lib/apiHandler";
 
 const schema = z.object({ password: z.string().min(1).max(100), confirm: z.literal("DELETE") });
 
 // Deletes a customer's personal data. Order records are kept without the name, phone and address,
 // because the store must keep its sales and tax records. Ask your accountant how long.
-export async function POST(req: Request) {
+export const POST = withApiHandler(async (req: Request) => {
   const user = await requireUser();
   if (!user) return fail("Please log in", 401);
   if (user.role !== "customer") return fail("This account cannot be deleted here.", 403);
@@ -73,4 +74,4 @@ export async function POST(req: Request) {
 
   await audit({ actor: { id }, action: "customer deleted their account" }); // the log keeps no email address
   return ok();
-}
+}, { timeoutMs: 15_000, routeLabel: "/api/account/delete" });

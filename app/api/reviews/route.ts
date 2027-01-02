@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { rateLimit } from "@/lib/rateLimit";
 import { stripControlChars } from "@/lib/sanitize";
 import { ok, fail } from "@/lib/api";
+import { withApiHandler } from "@/lib/apiHandler";
 
 const schema = z.object({
   productId: z.string().min(1).max(100),
@@ -12,7 +13,7 @@ const schema = z.object({
   comment: z.string().transform((v) => stripControlChars(v, true)).pipe(z.string().min(3).max(500)),
 });
 
-export async function POST(req: Request) {
+export const POST = withApiHandler(async (req: Request) => {
   const user = (await getServerSession(authOptions))?.user as any;
   if (!user) return fail("Please log in", 401);
   if (!(await rateLimit(`review:${user.id}`, 10, 3600))) return fail("Too many reviews. Try later.", 429);
@@ -42,4 +43,4 @@ export async function POST(req: Request) {
     create: { productId: p.data.productId, userId: user.id, userName, rating: p.data.rating, comment: p.data.comment },
   });
   return ok(r, 201);
-}
+}, { timeoutMs: 10_000, routeLabel: "/api/reviews" });

@@ -7,9 +7,10 @@ import { decrypt } from "@/lib/crypto";
 import { verifyTotp, hashRecovery } from "@/lib/totp";
 import { ok, fail } from "@/lib/api";
 import { verifyPassword } from "@/lib/password";
+import { withApiHandler } from "@/lib/apiHandler";
 
 // Turning two-factor off needs the password and a current code (or a backup code). Everyone is logged out after.
-export async function POST(req: Request) {
+export const POST = withApiHandler(async (req: Request) => {
   const s = await requireAdminAny("security:manage");
   if (!s) return fail("Forbidden", 403);
   const me = s.user as any;
@@ -56,4 +57,4 @@ export async function POST(req: Request) {
   if (updated.count !== 1) return fail("Two-factor status changed. Please refresh and try again.", 409);
   await audit({ actor: me, action: "two-factor login switched off", ip });
   return ok();
-}
+}, { timeoutMs: 12_000, routeLabel: "/api/admin/security/disable" });

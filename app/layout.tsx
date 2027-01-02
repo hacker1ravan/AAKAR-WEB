@@ -13,11 +13,19 @@ const serif = Playfair_Display({ subsets: ["latin"], display: "swap", weight: ["
 // Settings live in the database, so render pages on request instead of at build time.
 export const dynamic = "force-dynamic";
 
+function safeMetadataBase(siteUrl: string): URL {
+  try {
+    return new URL(siteUrl);
+  } catch {
+    return new URL("http://localhost:3000");
+  }
+}
+
 export async function generateMetadata(): Promise<Metadata> {
   const s = await getSettings();
   const title = s.metaTitle || s.siteName;
   return {
-    metadataBase: new URL(s.siteUrl),
+    metadataBase: safeMetadataBase(s.siteUrl),
     title: { default: title, template: `%s | ${s.siteName}` },
     description: s.metaDescription,
     keywords: s.metaKeywords.split(",").map((k) => k.trim()).filter(Boolean),

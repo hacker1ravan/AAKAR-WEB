@@ -4,10 +4,11 @@ import { requireUser } from "@/lib/requireUser";
 import { rateLimit } from "@/lib/rateLimit";
 import { getCategoriesCached } from "@/lib/catalog";
 import { ok, fail } from "@/lib/api";
+import { withApiHandler } from "@/lib/apiHandler";
 
 const PAGE_SIZE = 50;
 
-export async function GET(req: Request) {
+export const GET = withApiHandler(async (req: Request) => {
   const user = await requireUser();
   if (!user) return ok([]);
   if (!(await rateLimit(`wishlist-get:${user.id}`, 120, 600)))
@@ -42,9 +43,9 @@ export async function GET(req: Request) {
     take: 200,
   });
   return ok(rows.map((r) => r.productId));
-}
+}, { timeoutMs: 8_000, routeLabel: "/api/wishlist" });
 
-export async function POST(req: Request) {
+export const POST = withApiHandler(async (req: Request) => {
   const user = await requireUser();
   if (!user) return fail("Please log in", 401);
   if (!(await rateLimit(`wishlist:${user.id}`, 60, 600)))
@@ -70,4 +71,4 @@ export async function POST(req: Request) {
     if (e?.code !== "P2002") throw e;
   }
   return ok({ saved: true });
-}
+}, { timeoutMs: 8_000, routeLabel: "/api/wishlist" });

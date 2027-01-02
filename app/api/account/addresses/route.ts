@@ -3,18 +3,19 @@ import { requireUser } from "@/lib/requireUser";
 import { addressSchema } from "@/lib/schemas";
 import { rateLimit } from "@/lib/rateLimit";
 import { ok, fail } from "@/lib/api";
+import { withApiHandler } from "@/lib/apiHandler";
 
 const list = (userId: string) =>
   prisma.address.findMany({ where: { userId }, orderBy: [{ isDefault: "desc" }, { createdAt: "desc" }] });
 
-export async function GET() {
+export const GET = withApiHandler(async () => {
   const user = await requireUser();
   if (!user) return ok([]);
   if (!(await rateLimit(`addr-get:${user.id}`, 120, 600))) return fail("Too many requests.", 429);
   return ok(await list(user.id));
-}
+}, { timeoutMs: 8_000, routeLabel: "/api/account/addresses" });
 
-export async function POST(req: Request) {
+export const POST = withApiHandler(async (req: Request) => {
   const user = await requireUser();
   if (!user) return fail("Please log in", 401);
   if (!(await rateLimit(`addr:${user.id}`, 30, 600))) return fail("Too many requests. Try again shortly.", 429);
@@ -30,4 +31,4 @@ export async function POST(req: Request) {
     prisma.address.create({ data: { ...p.data, isDefault: makeDefault, userId: user.id } }),
   ]);
   return ok(created, 201);
-}
+}, { timeoutMs: 10_000, routeLabel: "/api/account/addresses" });

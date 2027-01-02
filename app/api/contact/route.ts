@@ -5,6 +5,7 @@ import { rateLimit, clientIp } from "@/lib/rateLimit";
 import { verifyCaptcha } from "@/lib/captcha";
 import { cleanSingleLine, stripControlChars } from "@/lib/sanitize";
 import { ok, fail } from "@/lib/api";
+import { withApiHandler } from "@/lib/apiHandler";
 
 const schema = z.object({
   name: z.string().transform(cleanSingleLine).pipe(z.string().min(1).max(80)),
@@ -14,7 +15,7 @@ const schema = z.object({
   captchaToken: z.string().optional(),
 });
 
-export async function POST(req: Request) {
+export const POST = withApiHandler(async (req: Request) => {
   if (!(await rateLimit(`contact:${clientIp(req)}`, 5, 3600))) return fail("Too many messages. Try later.", 429);
   const p = schema.safeParse(await req.json().catch(() => null));
   if (!p.success) return fail("Please fill all fields correctly");
@@ -29,4 +30,4 @@ export async function POST(req: Request) {
   ]);
   if (!sent) return fail("Could not send your message right now. Please try again later.", 502);
   return ok();
-}
+}, { timeoutMs: 12_000, routeLabel: "/api/contact" });

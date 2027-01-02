@@ -4,6 +4,7 @@ import { rateLimit, clientIp } from "@/lib/rateLimit";
 import { issueVerification } from "@/lib/verification";
 import { verifyCaptcha } from "@/lib/captcha";
 import { ok, fail } from "@/lib/api";
+import { withApiHandler } from "@/lib/apiHandler";
 
 const schema = z.object({
   email: z.string().trim().email(),
@@ -12,7 +13,7 @@ const schema = z.object({
 });
 
 // Same answer whether or not the email exists, so nobody can check who has an account.
-export async function POST(req: Request) {
+export const POST = withApiHandler(async (req: Request) => {
   if (!(await rateLimit(`resend:${clientIp(req)}`, 5, 900))) return fail("Too many attempts. Try later.", 429);
   const p = schema.safeParse(await req.json().catch(() => null));
   if (!p.success) return fail("Enter a valid email");
@@ -35,4 +36,4 @@ export async function POST(req: Request) {
     }
   }
   return ok();
-}
+}, { timeoutMs: 12_000, routeLabel: "/api/auth/resend-verification" });

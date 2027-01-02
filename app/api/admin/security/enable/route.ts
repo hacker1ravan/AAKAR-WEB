@@ -6,9 +6,10 @@ import { audit } from "@/lib/audit";
 import { decrypt } from "@/lib/crypto";
 import { verifyTotp, newRecoveryCodes } from "@/lib/totp";
 import { ok, fail } from "@/lib/api";
+import { withApiHandler } from "@/lib/apiHandler";
 
 // Step 2: prove the authenticator app works by typing a code. Backup codes are shown once.
-export async function POST(req: Request) {
+export const POST = withApiHandler(async (req: Request) => {
   const s = await requireAdminAny("security:manage");
   if (!s) return fail("Forbidden", 403);
   const me = s.user as any;
@@ -40,4 +41,4 @@ export async function POST(req: Request) {
   if (updated.count !== 1) return fail("Two-factor setup changed. Please refresh and try again.", 409);
   await audit({ actor: me, action: "two-factor login switched on", ip });
   return ok({ recoveryCodes: codes.plain });
-}
+}, { timeoutMs: 12_000, routeLabel: "/api/admin/security/enable" });
