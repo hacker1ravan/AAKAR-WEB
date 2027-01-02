@@ -3,6 +3,7 @@ import { useRef, useState } from "react";
 import Link from "next/link";
 import { api } from "@/lib/fetcher";
 import { FormMessage } from "@/components/ui/fields";
+import { toast } from "@/components/ToastProvider";
 import TurnstileWidget, { captchaConfigured } from "@/components/TurnstileWidget";
 
 export default function RegisterForm({ initialEmail }: { initialEmail: string }) {
@@ -20,7 +21,9 @@ export default function RegisterForm({ initialEmail }: { initialEmail: string })
     e.preventDefault();
     if (submitLock.current) return;
     if (captchaConfigured && !captchaToken) {
-      setError("Please complete the verification check.");
+      const m = "Please complete the verification check.";
+      setError(m);
+      toast.error("Verification needed", m);
       return;
     }
     submitLock.current = true;
@@ -29,8 +32,11 @@ export default function RegisterForm({ initialEmail }: { initialEmail: string })
     try {
       await api("/api/auth/register", "POST", { ...form, captchaToken });
       setSent(true);
+      toast.success("Account created!", `Confirmation link sent to ${form.email}`);
     } catch (err: any) {
-      setError(err.message || "Something went wrong");
+      const m = err.message || "Something went wrong";
+      setError(m);
+      toast.error("Registration failed", m);
     } finally {
       submitLock.current = false;
       setResetKey((k) => k + 1);
@@ -44,8 +50,10 @@ export default function RegisterForm({ initialEmail }: { initialEmail: string })
     try {
       await api("/api/auth/resend-verification", "POST", { email: form.email });
       setNote("Sent again. It can take a minute to arrive.");
+      toast.success("Verification email sent", "Check your inbox and spam folder.");
     } catch (err: any) {
       setNote(err.message);
+      toast.error("Could not resend email", err.message);
     } finally {
       setResending(false);
     }

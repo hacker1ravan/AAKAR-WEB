@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { api } from "@/lib/fetcher";
 import { fmtDateTime } from "@/lib/format";
 import { FormMessage, Section } from "@/components/ui/fields";
+import { toast } from "@/components/ToastProvider";
 
 type Counts = Record<string, number>;
 
@@ -102,13 +103,15 @@ export default function BackupsClient() {
         { timeoutMs: 28_000 }
       );
       await loadCounts();
-      setAutoMsg(
-        `Automated snapshot stored (${fmtBytes(res.summary.compressedBytes)} gzip · SHA-256 ${res.summary.checksumSha256.slice(0, 12)}).`
-      );
+      const m = `Automated snapshot stored (${fmtBytes(res.summary.compressedBytes)} gzip · SHA-256 ${res.summary.checksumSha256.slice(0, 12)}).`;
+      setAutoMsg(m);
       setAutoStatus("ok");
+      toast.success("Backup snapshot created", m);
     } catch (e: unknown) {
-      setAutoMsg(e instanceof Error ? e.message : "Automated snapshot failed");
+      const m = e instanceof Error ? e.message : "Automated snapshot failed";
+      setAutoMsg(m);
       setAutoStatus("error");
+      toast.error("Snapshot failed", m);
     } finally {
       setAutoBusy(false);
     }
@@ -149,11 +152,15 @@ export default function BackupsClient() {
       URL.revokeObjectURL(url);
 
       setExportPassword("");
-      setExportMsg(`Downloaded ${filename} (${fmtBytes(blob.size)}). Keep full snapshots encrypted or offline.`);
+      const m = `Downloaded ${filename} (${fmtBytes(blob.size)}). Keep full snapshots encrypted or offline.`;
+      setExportMsg(m);
       setExportStatus("ok");
+      toast.success("Backup downloaded", `${filename} (${fmtBytes(blob.size)})`);
     } catch (err: unknown) {
-      setExportMsg(err instanceof Error ? err.message : "Export failed");
+      const m = err instanceof Error ? err.message : "Export failed";
+      setExportMsg(m);
       setExportStatus("error");
+      toast.error("Export failed", m);
     } finally {
       setExportBusy(false);
     }
@@ -168,8 +175,10 @@ export default function BackupsClient() {
     if (!file) return;
 
     if (file.size > maxBytes) {
-      setRestoreMsg(`File is ${fmtBytes(file.size)} — max supported web upload size is ${fmtBytes(maxBytes)}. Use the CLI restore script for larger snapshots.`);
+      const m = `File is ${fmtBytes(file.size)} — max supported web upload size is ${fmtBytes(maxBytes)}. Use the CLI restore script for larger snapshots.`;
+      setRestoreMsg(m);
       setRestoreStatus("error");
+      toast.error("Backup file too large", m);
       return;
     }
 
@@ -195,16 +204,20 @@ export default function BackupsClient() {
         setRestoreMode("merge");
       }
     } catch {
-      setRestoreMsg("Could not read this file as valid JSON.");
+      const m = "Could not read this file as valid JSON.";
+      setRestoreMsg(m);
       setRestoreStatus("error");
+      toast.error("Invalid backup file", m);
     }
   }
 
   async function handleRestore(e: React.FormEvent) {
     e.preventDefault();
     if (!restoreJson) {
-      setRestoreMsg("Select a valid backup JSON file first.");
+      const m = "Select a valid backup JSON file first.";
+      setRestoreMsg(m);
       setRestoreStatus("error");
+      toast.warn("No backup selected", m);
       return;
     }
     setRestoreBusy(true);
@@ -221,13 +234,15 @@ export default function BackupsClient() {
       setRestoreConfirm("");
       await loadCounts();
       const totalRows = Object.values(res.restored).reduce((a, b) => a + b, 0);
-      setRestoreMsg(
-        `Restore complete (${res.scope} / ${res.mode} mode): ${totalRows} records processed cleanly. Refresh or sign in again if admin user records changed.`
-      );
+      const m = `Restore complete (${res.scope} / ${res.mode} mode): ${totalRows} records processed cleanly. Refresh or sign in again if admin user records changed.`;
+      setRestoreMsg(m);
       setRestoreStatus("ok");
+      toast.success("Database restored", `${totalRows} records processed (${res.scope}/${res.mode})`);
     } catch (err: unknown) {
-      setRestoreMsg(err instanceof Error ? err.message : "Restore failed");
+      const m = err instanceof Error ? err.message : "Restore failed";
+      setRestoreMsg(m);
       setRestoreStatus("error");
+      toast.error("Restore failed", m);
     } finally {
       setRestoreBusy(false);
     }

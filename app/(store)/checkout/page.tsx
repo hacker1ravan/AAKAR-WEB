@@ -13,6 +13,7 @@ import EmptyState from "@/components/ui/EmptyState";
 import { FormMessage, Section, TextField, CheckField, SubmitButton } from "@/components/ui/fields";
 import { startNavigationFeedback } from "@/components/NavigationFeedback";
 import TurnstileWidget, { captchaConfigured } from "@/components/TurnstileWidget";
+import { toast } from "@/components/ToastProvider";
 
 declare global { interface Window { Razorpay: any } }
 
@@ -41,6 +42,7 @@ export default function Checkout() {
   const [couponMsg, setCouponMsg] = useState("");
   const [couponStatus, setCouponStatus] = useState<"" | "ok" | "error">("");
   const [couponTick, setCouponTick] = useState(0);
+  const pendingCouponRef = useRef<string | null>(null);
   const [choice, setChoice] = useState<"online" | "cod">("online");
   const [gateway, setGateway] = useState<"razorpay" | "phonepe">("razorpay");
   const [quote, setQuote] = useState<any>(null);
@@ -88,13 +90,34 @@ export default function Checkout() {
         if (!live) return;
         setQuote(q);
         setQuoteErr("");
-        if (coupon && q.couponError) { setCouponMsg(q.couponError); setCouponStatus("error"); setCoupon(""); }
-        else if (coupon) { setCouponMsg(`Coupon ${q.couponCode} applied`); setCouponStatus("ok"); }
+        if (coupon && q.couponError) {
+          setCouponMsg(q.couponError);
+          setCouponStatus("error");
+          setCoupon("");
+          if (pendingCouponRef.current === coupon) {
+            pendingCouponRef.current = null;
+            toast.error("Coupon unavailable", q.couponError, { dedupeKey: "checkout-coupon" });
+          }
+        } else if (coupon) {
+          setCouponMsg(`Coupon ${q.couponCode} applied`);
+          setCouponStatus("ok");
+          if (pendingCouponRef.current === coupon) {
+            pendingCouponRef.current = null;
+            toast.success(
+              `Coupon ${q.couponCode} applied`,
+              q.discount > 0 ? `Saved ${inr(q.discount)} on this order` : undefined,
+              { dedupeKey: "checkout-coupon" }
+            );
+          }
+        }
       })
       .catch((e) => {
         if (!live) return;
         setQuote(null);
-        setQuoteErr(e instanceof Error ? e.message : "Could not calculate total");
+        const err = e instanceof Error ? e.message : "Could not calculate total";
+        setQuoteErr(err);
+        pendingCouponRef.current = null;
+        toast.error("Quote failed", err, { dedupeKey: "checkout-quote" });
       })
       .finally(() => {
         if (live) setQuoting(false);
@@ -182,6 +205,11 @@ export default function Checkout() {
       const finish = () => {
         clearPending();
         clear();
+        toast.success(
+          method === "cod" ? "Order placed!" : "Payment confirmed!",
+          "Opening your order details...",
+          { dedupeKey: "checkout-order" }
+        );
         const dest = loggedIn ? `/orders/${orderId}` : `/track/${token}`;
         startNavigationFeedback(dest);
         router.push(dest);
@@ -198,6 +226,7 @@ export default function Checkout() {
         );
         if (typeof pp.redirectUrl !== "string" || !/^https:\/\//i.test(pp.redirectUrl))
           throw new Error("Received an invalid payment link from PhonePe.");
+        toast.info("Redirecting to PhonePe", "Complete payment securely on PhonePe...", { dedupeKey: "phonepe-redir" });
         window.location.href = pp.redirectUrl;
         await new Promise(() => {});
         return;
@@ -275,14 +304,23 @@ export default function Checkout() {
                 value={codeInput} onChange={(e) => setCodeInput(e.target.value)} disabled={loading} />
               <button type="button" className="btn btn-outline btn-sm shrink-0" disabled={quoting || loading || !codeInput.trim()}
                 onClick={() => {
+                  const next = codeInput.trim().toUpperCase();
                   setCouponMsg("");
                   setCouponStatus("");
-                  setCoupon(codeInput.trim().toUpperCase());
+                  pendingCouponRef.current = next;
+                  setCoupon(next);
                   setCouponTick((n) => n + 1);
                 }}>{quoting ? "Applying..." : "Apply"}</button>
               {coupon && (
                 <button type="button" className="btn btn-link btn-sm shrink-0" disabled={quoting || loading}
-                  onClick={() => { setCoupon(""); setCodeInput(""); setCouponMsg(""); setCouponStatus(""); }}>Remove</button>
+                  onClick={() => {
+                    pendingCouponRef.current = null;
+                    setCoupon("");
+                    setCodeInput("");
+                    setCouponMsg("");
+                    setCouponStatus("");
+                    toast.info("Coupon removed", undefined, { dedupeKey: "checkout-coupon" });
+                  }}>Remove</button>
               )}
             </div>
             <FormMessage msg={couponMsg} status={couponStatus} />
@@ -311,7 +349,10 @@ export default function Checkout() {
                       return;
                     }
                     const a = saved.find((x) => x.id === id);
-                    if (a) fill(a);
+                    if (a) {
+                      fill(a);
+                      toast.info("Address applied", a.label || a.name, { dedupeKey: "checkout-addr" });
+                    }
                   }}>
                   {saved.map((a) => <option key={a.id} value={a.id}>{a.label || a.name}: {a.address.slice(0, 40)}</option>)}
                   <option value="">Use a different address</option>

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { signOut, useSession } from "next-auth/react";
 import { useCart } from "./CartProvider";
 import { canAccessAdminPanel } from "@/lib/rbac";
+import { toast } from "./ToastProvider";
 
 // Shared look for a header utility action: icon + label in a soft hover pill.
 const action =
@@ -54,6 +55,7 @@ export default function HeaderActions() {
     if (lockRef.current) return;
     lockRef.current = true;
     setSigningOut(true);
+    toast.info("Signing out…", undefined, { dedupeKey: "auth-logout" });
     signOut({ callbackUrl: "/" });
   }
 

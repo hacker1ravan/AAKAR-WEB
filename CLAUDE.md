@@ -122,13 +122,13 @@ Storefront (root):
   HeartButton, WishlistProvider                        Wishlist (optimistic toggle)
   Reviews, ReviewForm · SizeChart · PincodeCheck · StateSelect
   OrderView, OrderActions, ReturnForm, PrintButton
-  PageTransition, NavigationFeedback                 Smooth route transitions & nav progress
+  PageTransition, NavigationFeedback, ToastProvider    Smooth route transitions, nav progress & global pop-up toasts
   TurnstileWidget · WhatsAppButton · ConsentAnalytics, CookieSettings    CAPTCHA / FAB / consent
 
 admin/ : AdminNav (sidebar + mobile drawer), Charts, DataTable, ExportOrders, StatusBadge, BackupsClient
 ui/    : Button (ButtonLink + variants), Card, Badge, EmptyState, Skeleton, fields (TextField/ColorField/ImageField/FormMessage)
 ```
-Shared form plumbing: `lib/hooks.ts` (`useForm`, `useAction`) + `components/ui/fields.tsx` `FormMessage` (role=alert/status). Client data fetch: `lib/fetcher.ts`.
+Shared form plumbing: `lib/hooks.ts` (`useForm`, `useAction` w/ toast feedback) + `components/ui/fields.tsx` `FormMessage` (role=alert/status) + `components/ToastProvider.tsx` (`toast`). Client data fetch: `lib/fetcher.ts`.
 
 ---
 
@@ -240,4 +240,4 @@ The order is created first (status `pending`); the **gateway is chosen at the pa
   - **Observability, Tracing & Structured Logging**: [lib/logger.ts](lib/logger.ts) propagates correlation/trace context via `AsyncLocalStorage` and redacts PII/secrets; [lib/telemetry.ts](lib/telemetry.ts) implements W3C `traceparent` spans with OTLP/HTTP export (`OTEL_EXPORTER_OTLP_ENDPOINT`); [lib/metrics.ts](lib/metrics.ts) tracks per-route `p50`/`p95`/`p99` latency & alert thresholds (`API_P95_ALERT_MS`). Surfaced via `/api/admin/observability` and `/admin/observability`.
   - **Timeouts, Automated Rollbacks & Backups**: [lib/apiHandler.ts](lib/apiHandler.ts) & [lib/timeout.ts](lib/timeout.ts) enforce route/payment/upload timeouts (`504`); [lib/resilience.ts](lib/resilience.ts) provides LIFO compensating rollback stacks (`withRollback`), used across checkout/orders/restore (pre-restore snapshot + rollback); `/api/cron/backup` and `.github/workflows/backup.yml` automate scheduled DB backups while `.github/workflows/rollback.yml` automates post-deploy rollback triggers on failed `/api/health` checks; `npm test` runs `node:test` integration suites ([tests/integration.test.mjs](tests/integration.test.mjs)).
   - **Stateless Horizontal Scaling, Queues, Circuit Breakers & Idempotency**: [lib/circuitBreaker.ts](lib/circuitBreaker.ts) wraps Razorpay/PhonePe/SMTP/Cloudinary; [lib/idempotency.ts](lib/idempotency.ts) enforces `Idempotency-Key` deduplication via Redis/PostgreSQL `RateLimit`; [lib/jobQueue.ts](lib/jobQueue.ts) offloads SMTP/notifications to Redis + `after()` + `/api/cron/jobs`; [lib/prisma.ts](lib/prisma.ts) + [lib/loadBalancer.ts](lib/loadBalancer.ts) + `_deploy-later/nginx.conf` balance read replicas & stateless nodes; [lib/expiry.ts](lib/expiry.ts) coordinates replicas via distributed leases.
-  - **Responsive UI, Transitions, Optimistic UI, Skeletons, Empty States & CLS Guards**: [components/PageTransition.tsx](components/PageTransition.tsx), [components/ui/EmptyState.tsx](components/ui/EmptyState.tsx), [components/ui/Skeleton.tsx](components/ui/Skeleton.tsx), optimistic wishlist/cart/order/review/address UI updates, `scrollbar-gutter: stable`, explicit aspect ratios (`Photo`, heroes), and 44px touch targets on coarse pointers.
+  - **Responsive UI, Transitions, Optimistic UI, Skeletons, Empty States & CLS Guards**: [components/PageTransition.tsx](components/PageTransition.tsx), [components/ui/EmptyState.tsx](components/ui/EmptyState.tsx), [components/ui/Skeleton.tsx](components/ui/Skeleton.tsx), [components/ToastProvider.tsx](components/ToastProvider.tsx) (Top-Layer Popover toast stack for Add to Cart, cart Undo/reconciliation, wishlist, checkout coupons/addresses, WebP uploads, auth, backups & `useAction` forms), optimistic wishlist/cart/order/review/address UI updates, `scrollbar-gutter: stable`, explicit aspect ratios (`Photo`, heroes), and 44px touch targets on coarse pointers.

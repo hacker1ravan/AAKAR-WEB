@@ -5,6 +5,7 @@ import Script from "next/script";
 import { useRouter } from "next/navigation";
 import { api, newIdempotencyKey } from "@/lib/fetcher";
 import { useAction } from "@/lib/hooks";
+import { toast } from "./ToastProvider";
 
 declare global { interface Window { Razorpay: any } }
 
@@ -52,7 +53,7 @@ export default function OrderActions({
         });
         checkout.open();
       });
-    }, "");
+    }, "Payment verified! Order confirmed.");
   };
 
   const payPhonePe = () => {
@@ -66,6 +67,7 @@ export default function OrderActions({
       );
       if (typeof pp.redirectUrl !== "string" || !/^https:\/\//i.test(pp.redirectUrl))
         throw new Error("Received an invalid payment link from PhonePe.");
+      toast.info("Redirecting to PhonePe", "Complete payment securely on PhonePe...", { dedupeKey: "phonepe-redir" });
       window.location.href = pp.redirectUrl;
       await new Promise(() => {});
     }, "");
@@ -83,7 +85,7 @@ export default function OrderActions({
         { idempotencyKey: cancelKeyRef.current, timeoutMs: 12_000 }
       );
       router.refresh();
-    }, "");
+    }, "Order cancelled");
   };
 
   return (

@@ -2,6 +2,7 @@
 import { FormMessage } from "@/components/ui/fields";
 import { useRef, useState } from "react";
 import { api } from "@/lib/fetcher";
+import { toast } from "./ToastProvider";
 
 export default function PincodeCheck() {
   const [pin, setPin] = useState("");
@@ -15,10 +16,19 @@ export default function PincodeCheck() {
     setBusy(true);
     try {
       const r = await api(`/api/pincode?pin=${pin}`);
-      setMsg(r.deliverable
+      const txt = r.deliverable
         ? `Delivery available${r.codAllowed ? " · Cash on Delivery available" : ""}`
-        : "Sorry, we do not deliver here yet");
-    } catch (e: any) { setMsg(e.message); }
+        : "Sorry, we do not deliver here yet";
+      setMsg(txt);
+      if (r.deliverable) {
+        toast.success(`Deliverable to ${pin}`, r.codAllowed ? "Cash on Delivery available" : undefined, { dedupeKey: "pin-check" });
+      } else {
+        toast.warn(`Not deliverable to ${pin}`, "Sorry, we do not deliver here yet", { dedupeKey: "pin-check" });
+      }
+    } catch (e: any) {
+      setMsg(e.message);
+      toast.error("Delivery check failed", e.message, { dedupeKey: "pin-check" });
+    }
     finally {
       inFlight.current = false;
       setBusy(false);

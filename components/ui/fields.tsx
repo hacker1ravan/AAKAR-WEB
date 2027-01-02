@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { cld } from "@/lib/img";
+import { toast } from "@/components/ToastProvider";
 
 type F<V> = { label: string; value: V; onChange: (v: V) => void };
 const input = "input mt-1";
@@ -106,7 +107,12 @@ export const ImageField = ({ label, value, onChange, hint }: F<string> & { hint?
           const f = e.target.files?.[0];
           if (!f) return;
           setBusy(true);
-          try { onChange(await upload(f)); } catch (er: any) { alert(er.message); }
+          try {
+            onChange(await upload(f));
+            toast.success("Image uploaded", f.name, { dedupeKey: "img-upload" });
+          } catch (er: any) {
+            toast.error("Upload failed", er?.message || "Could not upload image");
+          }
           setBusy(false);
           e.target.value = "";
         }} />
@@ -152,8 +158,17 @@ export const ImagesField = ({ label, value, onChange }: F<string[]>) => {
               if (r.status === "fulfilled") urls.push(r.value);
               else errors.push(r.reason instanceof Error ? r.reason.message : "Upload failed");
             }
-            if (urls.length) onChange([...value, ...urls]);
-            if (errors.length) alert(`Some uploads failed: ${errors.join(", ")}`);
+            if (urls.length) {
+              onChange([...value, ...urls]);
+              toast.success(
+                `${urls.length} image${urls.length === 1 ? "" : "s"} uploaded`,
+                "Optimized & ready",
+                { dedupeKey: "img-upload" }
+              );
+            }
+            if (errors.length) {
+              toast.error("Some uploads failed", errors.join(", "));
+            }
           } finally {
             setBusy(false);
             e.target.value = "";
