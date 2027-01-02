@@ -2,22 +2,33 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { adminRoute, fail } from "@/lib/api";
 import { audit } from "@/lib/audit";
-import { createBackupPayload, getDatabaseCounts, MAX_BACKUP_BYTES } from "@/lib/backup";
+import {
+  createBackupPayload,
+  getAutomatedBackupHistory,
+  getDatabaseCounts,
+  MAX_BACKUP_BYTES,
+  runAutomatedBackup,
+} from "@/lib/backup";
 import { prisma } from "@/lib/prisma";
 import { clientIp, rateLimit } from "@/lib/rateLimit";
 import { verifyPassword } from "@/lib/password";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 30;
 
 const exportSchema = z.object({
+  action: z.enum(["export", "automated"]).optional().default("export"),
   scope: z.enum(["full", "catalog"]),
-  password: z.string().min(1).max(200),
+  password: z.string().min(1).max(200).optional(),
 });
 
 export const GET = adminRoute(async () => {
-  const counts = await getDatabaseCounts(prisma);
+  const [counts, auto] = await Promise.all([
+    getDatabaseCounts(prisma),
+    getAutomatedBackupHistory(8),
+  ]);
   return NextResponse.json(
-    { counts, maxBytes: MAX_BACKUP_BYTES },
+    { counts, maxBytes: MAX_BACKUP_BYTES, automated: auto },
     { headers: { "Cache-Control": "private, no-store" } }
   );
 }, { permission: "backups:read" });
@@ -27,6 +38,15 @@ export const POST = adminRoute(async (req, { body, session }) => {
   const ip = clientIp(req);
   if (!(await rateLimit(`backup-export:${me.id ?? ip}`, 10, 900))) {
     return fail("Too many backup requests. Try again in 15 minutes.", 429);
+  }
+
+  if (body.action === "automated") {
+    const summary = await runAutomatedBackup(body.scope, "admin-ui");
+    return NextResponse.json({ ok: true, summary }, { headers: { "Cache-Control": "private, no-store" } });
+  }
+
+  if (!body.password) {
+    return fail("Enter your password to export a full backup.", 400);
   }
 
   const user = me.id
@@ -57,4 +77,4 @@ export const POST = adminRoute(async (req, { body, session }) => {
       "Cache-Control": "private, no-store",
     },
   });
-}, { schema: exportSchema, permission: "backups:manage" });
+}, { schema: exportSchema, permission: "backups:manage", timeoutMs: 28_000 });

@@ -1,0 +1,65 @@
+name: Automated Post-Deploy Rollback
+
+on:
+  deployment_status:
+  workflow_dispatch:
+    inputs:
+      target_url:
+        description: "Production URL to probe (defaults to SITE_URL secret)"
+        required: false
+
+jobs:
+  health-gate-and-rollback:
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch' || (github.event.deployment_status.state == 'success' && github.event.deployment_status.environment == 'Production')
+    env:
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+      VERCEL_TEAM_ID: ${{ secrets.VERCEL_TEAM_ID }}
+      TARGET_URL: ${{ inputs.target_url || github.event.deployment_status.target_url || secrets.SITE_URL }}
+    steps:
+      - name: Verify live /api/health endpoint (3 attempts)
+        id: probe
+        shell: bash
+        run: |
+          URL="${TARGET_URL%/}"
+          if [ -z "$URL" ]; then
+            echo "No target URL available; skipping health probe."
+            echo "healthy=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          for i in 1 2 3; do
+            STATUS=$(curl -s -o /tmp/health.json -w "%{http_code}" --max-time 10 "$URL/api/health" || echo "000")
+            echo "Attempt $i: HTTP $STATUS"
+            if [ "$STATUS" = "200" ]; then
+              echo "healthy=true" >> "$GITHUB_OUTPUT"
+              cat /tmp/health.json
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "healthy=false" >> "$GITHUB_OUTPUT"
+          cat /tmp/health.json || true
+
+      - name: Automated Vercel Production Rollback on Failed Health Gate
+        if: steps.probe.outputs.healthy == 'false' && env.VERCEL_TOKEN != '' && env.VERCEL_PROJECT_ID != ''
+        shell: bash
+        run: |
+          TEAM_QS=""
+          if [ -n "$VERCEL_TEAM_ID" ]; then TEAM_QS="&teamId=$VERCEL_TEAM_ID"; fi
+          PREV_ID=$(curl -fsS -H "Authorization: Bearer $VERCEL_TOKEN" \
+            "https://api.vercel.com/v6/deployments?projectId=${VERCEL_PROJECT_ID}&target=production&state=READY&limit=5${TEAM_QS}" \
+            | jq -r '.deployments[1].uid // empty')
+          if [ -z "$PREV_ID" ]; then
+            echo "No previous READY production deployment found to roll back to."
+            exit 1
+          fi
+          echo "Rolling back Vercel project $VERCEL_PROJECT_ID to prior READY deployment $PREV_ID..."
+          npx --yes vercel@latest rollback "$PREV_ID" --yes --token "$VERCEL_TOKEN" ${VERCEL_TEAM_ID:+--scope "$VERCEL_TEAM_ID"}
+          exit 1
+
+      - name: Fail job when unhealthy without Vercel rollback credentials
+        if: steps.probe.outputs.healthy == 'false' && (env.VERCEL_TOKEN == '' || env.VERCEL_PROJECT_ID == '')
+        run: |
+          echo "Health probe failed; set VERCEL_TOKEN and VERCEL_PROJECT_ID secrets to enable automated rollback."
+          exit 1

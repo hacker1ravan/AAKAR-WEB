@@ -54,6 +54,8 @@ export default function BannerSlider({ banners }: { banners: B[] }) {
                 srcSet={cldSet(b.imageUrl, [800, 1600, 2400])}
                 sizes="100vw"
                 alt={b.title}
+                width={1600}
+                height={900}
                 loading={idx === 0 ? "eager" : "lazy"}
                 fetchPriority={idx === 0 ? "high" : "low"}
                 decoding={idx === 0 ? "sync" : "async"}

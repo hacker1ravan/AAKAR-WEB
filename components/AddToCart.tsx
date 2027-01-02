@@ -64,7 +64,7 @@ export default function AddToCart({ product }: Props) {
               onClick={() => { setSize(v.size); setAdded(false); }}>{v.size}</button>
           ))}
         </div>
-        <p className="mt-1.5 text-xs font-medium text-[var(--danger)]" role="status" aria-live="polite">
+        <p className="mt-1.5 min-h-4 text-xs font-medium text-[var(--danger)]" role="status" aria-live="polite">
           {variant && variant.stock <= 5 ? `Only ${variant.stock} left` : ""}
         </p>
       </div>
@@ -84,7 +84,7 @@ export default function AddToCart({ product }: Props) {
           ? `Maximum available in cart (${variant.stock})`
           : "Add to cart"}
       </Button>
-      <p className="text-sm" role="status" aria-live="polite">
+      <p className="min-h-5 text-sm" role="status" aria-live="polite">
         {added && (
           <>
             Added!{" "}

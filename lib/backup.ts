@@ -1,5 +1,12 @@
+import crypto from "node:crypto";
+import zlib from "node:zlib";
+import { promisify } from "node:util";
 import { z } from "zod";
 import type { Prisma, PrismaClient } from "@prisma/client";
+import { audit } from "./audit";
+import { withCircuitBreaker } from "./circuitBreaker";
+import { logger } from "./logger";
+import { isRedisConfigured, redisGet, redisSet } from "./redis";
 
 export const BACKUP_VERSION = 1;
 export const MAX_BACKUP_BYTES = 25 * 1024 * 1024; // 25 MB safety limit
@@ -718,3 +725,144 @@ export async function restoreBackupPayload(
 
   return { scope: payload.scope, mode: effectiveMode, restored };
 }
+
+const gzipAsync = promisify(zlib.gzip);
+
+export type AutomatedBackupSummary = {
+  scope: BackupScope;
+  trigger: string;
+  exportedAt: string;
+  checksumSha256: string;
+  rawBytes: number;
+  compressedBytes: number;
+  counts: Record<string, number>;
+  storedInRedis: boolean;
+  uploadedToWebhook: boolean;
+};
+
+// Runs a compressed automated DB snapshot, stores metadata & ring snapshot in Redis,
+// optionally pushes to BACKUP_WEBHOOK_URL, and records an AuditLog entry.
+export async function runAutomatedBackup(
+  scope: BackupScope = "full",
+  trigger = "cron"
+): Promise<AutomatedBackupSummary> {
+  const { prisma: defaultPrisma } = await import("./prisma");
+  const payload = await createBackupPayload(defaultPrisma, scope);
+  const rawJson = JSON.stringify(payload);
+  const rawBytes = Buffer.byteLength(rawJson, "utf8");
+  const compressed = await gzipAsync(Buffer.from(rawJson, "utf8"), { level: 6 });
+  const checksumSha256 = crypto.createHash("sha256").update(compressed).digest("hex");
+
+  let uploadedToWebhook = false;
+  const hook = process.env.BACKUP_WEBHOOK_URL?.trim();
+  if (hook) {
+    try {
+      await withCircuitBreaker(
+        "backup-webhook",
+        async () => {
+          const res = await fetch(hook, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/gzip",
+              "X-Backup-Scope": scope,
+              "X-Backup-Checksum-Sha256": checksumSha256,
+              "X-Backup-Trigger": trigger,
+            },
+            body: new Uint8Array(compressed),
+            signal: AbortSignal.timeout(25_000),
+          });
+          if (!res.ok) throw new Error(`Backup webhook HTTP ${res.status}`);
+        },
+        { failureThreshold: 3, cooldownMs: 60_000 }
+      );
+      uploadedToWebhook = true;
+    } catch (e) {
+      logger.error("Automated backup remote upload failed", { error: e });
+    }
+  }
+
+  let storedInRedis = false;
+  if (isRedisConfigured() && compressed.byteLength <= 3 * 1024 * 1024) {
+    const meta = {
+      scope,
+      trigger,
+      exportedAt: payload.exportedAt,
+      checksumSha256,
+      rawBytes,
+      compressedBytes: compressed.byteLength,
+      counts: payload.counts,
+      dataGzipB64: compressed.toString("base64"),
+    };
+    storedInRedis = await redisSet(`backup:latest:${scope}`, JSON.stringify(meta), 7 * 86400);
+  }
+
+  const summary: AutomatedBackupSummary = {
+    scope,
+    trigger,
+    exportedAt: payload.exportedAt,
+    checksumSha256,
+    rawBytes,
+    compressedBytes: compressed.byteLength,
+    counts: payload.counts,
+    storedInRedis,
+    uploadedToWebhook,
+  };
+
+  await audit({
+    actor: { id: "system", email: "system@cron" },
+    action: "automated backup",
+    target: scope,
+    details: JSON.stringify({
+      trigger,
+      checksumSha256: checksumSha256.slice(0, 16),
+      rawBytes,
+      compressedBytes: compressed.byteLength,
+      storedInRedis,
+      uploadedToWebhook,
+      counts: payload.counts,
+    }),
+  });
+
+  logger.info("automated.backup.completed", summary as unknown as Record<string, unknown>);
+  return summary;
+}
+
+export async function getAutomatedBackupHistory(limit = 8) {
+  const { prisma: defaultPrisma } = await import("./prisma");
+  const rows = await defaultPrisma.auditLog.findMany({
+    where: { action: "automated backup" },
+    orderBy: { createdAt: "desc" },
+    take: Math.max(1, Math.min(25, limit)),
+    select: { id: true, createdAt: true, target: true, details: true },
+  });
+  let latestRedisMeta: { exportedAt?: string; checksumSha256?: string; compressedBytes?: number } | null = null;
+  if (isRedisConfigured()) {
+    const raw = await redisGet("backup:latest:full");
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw);
+        latestRedisMeta = {
+          exportedAt: parsed.exportedAt,
+          checksumSha256: parsed.checksumSha256,
+          compressedBytes: parsed.compressedBytes,
+        };
+      } catch {}
+    }
+  }
+  return {
+    history: rows.map((r) => {
+      let parsedDetails: Record<string, unknown> = {};
+      try {
+        parsedDetails = JSON.parse(r.details || "{}");
+      } catch {}
+      return {
+        id: r.id,
+        createdAt: r.createdAt.toISOString(),
+        scope: r.target,
+        ...parsedDetails,
+      };
+    }),
+    latestRedisMeta,
+  };
+}
+

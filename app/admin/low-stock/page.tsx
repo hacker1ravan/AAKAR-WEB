@@ -4,6 +4,7 @@ import Link from "next/link";
 import { api } from "@/lib/fetcher";
 import { inr } from "@/lib/format";
 import { DataTable } from "@/components/admin/DataTable";
+import { AdminPageSkeleton } from "@/components/ui/Skeleton";
 import { cld } from "@/lib/img";
 
 function Restock({ v, t, onSaved }: { v: any; t: number; onSaved: () => void }) {
@@ -63,7 +64,7 @@ export default function LowStock() {
   };
   useEffect(() => { load(1, "", false); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (!data) return <p className="p-6">Loading...</p>;
+  if (!data) return <AdminPageSkeleton rows={5} />;
   const { threshold: t, products, categories, totalAll } = data;
 
   return (

@@ -4,17 +4,21 @@ import { adminRoute, compressedOk, ok, fail } from "@/lib/api";
 import { rateLimit, clientIp } from "@/lib/rateLimit";
 import { productSchema } from "@/lib/schemas";
 import { getCategoriesCached, getProductCached, revalidateCatalog } from "@/lib/catalog";
+import { withApiHandler } from "@/lib/apiHandler";
 
-export const GET = async (req: Request, ctx: { params: Promise<{ id: string }> }) => {
-  if (!(await rateLimit(`product:${clientIp(req)}`, 120, 600)))
-    return fail("Too many requests. Try again shortly.", 429);
-  const { id } = await ctx.params;
-  const [p, cats] = await Promise.all([getProductCached(id), getCategoriesCached()]);
-  if (!p || !p.active) return fail("Not found", 404);
-  const cat = cats.find((c) => c.name === p.category);
-  if (cat && !cat.active) return fail("Not found", 404);
-  return compressedOk(req, p);
-};
+export const GET = withApiHandler<{ params: Promise<{ id: string }> }>(
+  async (req: Request, ctx) => {
+    if (!(await rateLimit(`product:${clientIp(req)}`, 120, 600)))
+      return fail("Too many requests. Try again shortly.", 429);
+    const { id } = await ctx.params;
+    const [p, cats] = await Promise.all([getProductCached(id), getCategoriesCached()]);
+    if (!p || !p.active) return fail("Not found", 404);
+    const cat = cats.find((c) => c.name === p.category);
+    if (cat && !cat.active) return fail("Not found", 404);
+    return compressedOk(req, p);
+  },
+  { timeoutMs: 8_000, routeLabel: "/api/products/:id" }
+);
 
 export const PUT = adminRoute(async (_, { params, body }) => {
   const { variants, ...data } = body;

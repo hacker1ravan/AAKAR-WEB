@@ -139,6 +139,7 @@ const ADMIN_ROUTE_PERMS: Array<{ prefix: string; perm: Permission }> = [
   { prefix: "/admin/backups", perm: "backups:manage" },
   { prefix: "/admin/settings", perm: "settings:write" },
   { prefix: "/admin/activity", perm: "activity:view" },
+  { prefix: "/admin/observability", perm: "analytics:view" },
   { prefix: "/admin/sales", perm: "analytics:view" },
   { prefix: "/admin/alerts", perm: "dashboard:view" },
   { prefix: "/admin/products", perm: "products:read" },

@@ -68,6 +68,8 @@ export default function AdminOrders() {
       {err && <p className="text-sm text-[var(--danger)]">{err}</p>}
 
       <DataTable
+        loading={!data && !err}
+        emptyMessage="No matching orders found"
         rows={data?.orders ?? []}
         cols={[
           { header: "Order", render: (o) => "#" + o.id.slice(-8).toUpperCase() },

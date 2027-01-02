@@ -5,6 +5,7 @@ import { maybeExpireStaleOrders } from "@/lib/expiry";
 import { getAdminQueueCounts, type AdminQueueCounts } from "@/lib/adminAlerts";
 import { getSettings } from "@/lib/settings";
 import AdminNav from "@/components/admin/AdminNav";
+import PageTransition from "@/components/PageTransition";
 
 export const dynamic = "force-dynamic";
 
@@ -44,7 +45,9 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   return (
     <div className="admin-shell">
       <AdminNav counts={counts} role={role} />
-      <main className="admin-main">{children}</main>
+      <main className="admin-main">
+        <PageTransition>{children}</PageTransition>
+      </main>
     </div>
   );
 }

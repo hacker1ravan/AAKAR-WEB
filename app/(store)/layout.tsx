@@ -9,6 +9,7 @@ import { maybeExpireStaleOrders } from "@/lib/expiry";
 import ConsentAnalytics from "@/components/ConsentAnalytics";
 import { canAccessAdminPanel } from "@/lib/rbac";
 import { cld } from "@/lib/img";
+import PageTransition from "@/components/PageTransition";
 
 export default async function StoreLayout({ children }: { children: React.ReactNode }) {
   const s = await getSettings();
@@ -24,7 +25,7 @@ export default async function StoreLayout({ children }: { children: React.ReactN
     if (!isStaff) {
       return (
         <main className="min-h-screen flex flex-col items-center justify-center text-center p-6 gap-4">
-          {s.logoUrl && <img src={cld(s.logoUrl, 320)} alt={s.siteName} decoding="async" className="h-16 w-auto" />}
+          {s.logoUrl && <img src={cld(s.logoUrl, 320)} alt={s.siteName} width={160} height={64} decoding="async" className="h-16 w-auto" />}
           <h1 className="text-3xl font-bold">{s.siteName}</h1>
           <p className="max-w-md">{s.maintenanceMessage}</p>
         </main>
@@ -44,7 +45,9 @@ export default async function StoreLayout({ children }: { children: React.ReactN
         <div className="text-center text-sm p-2 bg-[var(--primary)] text-[var(--secondary)]">{s.announcement}</div>
       )}
       <Header />
-      <div id="main" tabIndex={-1}>{children}</div>
+      <PageTransition className="min-h-[60vh]">
+        <div id="main" tabIndex={-1}>{children}</div>
+      </PageTransition>
       <Footer />
       <WhatsAppButton />
       {s.googleAnalyticsId.trim() && <ConsentAnalytics gaId={s.googleAnalyticsId.trim()} />}

@@ -55,9 +55,18 @@ export default function AdminUsersPage() {
     if (!confirm(`Change ${u.email} role from "${u.role}" to "${nextRole}"? Their active sessions will be signed out.`)) {
       return;
     }
+    const prev = data;
+    setData((cur) =>
+      cur ? { ...cur, users: cur.users.map((row) => (row.id === u.id ? { ...row, role: nextRole } : row)) } : cur
+    );
     run(async () => {
-      await api(`/api/admin/users/${u.id}`, "PATCH", { role: nextRole });
-      await load();
+      try {
+        await api(`/api/admin/users/${u.id}`, "PATCH", { role: nextRole });
+        await load();
+      } catch (e) {
+        setData(prev);
+        throw e;
+      }
     }, `Updated role for ${u.email} to ${nextRole}`);
   };
 
@@ -110,6 +119,8 @@ export default function AdminUsersPage() {
       {err && <p className="text-sm text-[var(--danger)]">{err}</p>}
 
       <DataTable
+        loading={!data && !err}
+        emptyMessage="No matching users found"
         rows={data?.users ?? []}
         cols={[
           { header: "User", render: (u) => (

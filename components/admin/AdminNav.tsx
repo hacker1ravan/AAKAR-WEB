@@ -38,6 +38,7 @@ export default function AdminNav({ counts, role }: { counts: AdminQueueCounts; r
       { title: "Pages", href: "/admin/pages", perm: "pages:write" },
     ] },
     { label: "System", items: [
+      { title: "Observability", href: "/admin/observability", perm: "analytics:view" },
       { title: "Settings", href: "/admin/settings", perm: "settings:write" },
       { title: "Team & Roles", href: "/admin/users", perm: "users:manage" },
       { title: "Activity", href: "/admin/activity", perm: "activity:view" },

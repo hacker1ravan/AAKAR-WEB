@@ -56,7 +56,7 @@ export async function middleware(req: NextRequest) {
           headers: {
             "Access-Control-Allow-Origin": origin,
             "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
-            "Access-Control-Allow-Headers": "Content-Type, Authorization",
+            "Access-Control-Allow-Headers": "Content-Type, Authorization, Idempotency-Key, traceparent, X-Request-Id",
             Vary: "Origin",
           },
         });
@@ -74,9 +74,14 @@ export async function middleware(req: NextRequest) {
       }
     }
 
-    const res = NextResponse.next();
+    const requestHeaders = new Headers(req.headers);
+    const reqId = requestHeaders.get("x-request-id") || crypto.randomUUID().slice(0, 16);
+    requestHeaders.set("x-request-id", reqId);
+
+    const res = NextResponse.next({ request: { headers: requestHeaders } });
     res.headers.set("X-Robots-Tag", "noindex, nofollow, noarchive");
     res.headers.set("Cross-Origin-Resource-Policy", "same-origin");
+    res.headers.set("X-Request-Id", reqId);
     return res;
   }
 

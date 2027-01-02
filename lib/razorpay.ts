@@ -1,4 +1,6 @@
 import Razorpay from "razorpay";
+import { withCircuitBreaker } from "./circuitBreaker";
+import { withSpan } from "./telemetry";
 
 let client: Razorpay | null = null;
 
@@ -12,4 +14,18 @@ export function razorpay() {
     client = new Razorpay({ key_id, key_secret });
   }
   return client;
+}
+
+export async function createRazorpayOrderWithBreaker(opts: {
+  amount: number;
+  currency: string;
+  receipt: string;
+}) {
+  return withSpan("razorpay.orders.create", { kind: "CLIENT", attributes: { "net.peer.name": "api.razorpay.com" } }, () =>
+    withCircuitBreaker(
+      "razorpay",
+      () => razorpay().orders.create(opts),
+      { failureThreshold: 5, cooldownMs: 30_000, timeoutMs: 8_000 }
+    )
+  );
 }

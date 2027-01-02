@@ -39,6 +39,7 @@ export default function HeroEditorial({
             src={image as string}
             alt={imageAlt}
             width={1600}
+            height={900}
             sizes="100vw"
             priority
             className="aspect-[16/10] w-full object-cover object-center sm:aspect-[2/1] lg:aspect-[9/4]"

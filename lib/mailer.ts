@@ -1,13 +1,15 @@
 import nodemailer from "nodemailer";
 import { getSettings } from "./settings";
 import { cld } from "./img";
+import { withCircuitBreaker } from "./circuitBreaker";
+import { getLogContext, logger } from "./logger";
+import { enqueueJob } from "./jobQueue";
 
 // ── Transport layer ──────────────────────────────────────────────────────────
 // Supports two SMTP providers behind EMAIL_PROVIDER (defaults to "brevo").
-// This is transport only: it never changes when/why an email is sent or its template.
-type Provider = { name: string; transport: nodemailer.Transporter; from: string };
+// Both synchronous delivery (`sendMailNow`) and queued delivery (`sendMail`) are supported.
+type Provider = { name: "brevo" | "zoho"; transport: nodemailer.Transporter; from: string };
 
-// Built once per provider (env is fixed at runtime), mirroring the old single transporter.
 const built: Partial<Record<"brevo" | "zoho", Provider | null>> = {};
 
 function buildProvider(name: "brevo" | "zoho"): Provider | null {
@@ -28,11 +30,9 @@ function buildProvider(name: "brevo" | "zoho"): Provider | null {
         greetingTimeout: 8_000,
         socketTimeout: 15_000,
       }),
-      // Zoho SMTP rejects a From that isn't the authenticated mailbox.
       from: user,
     };
   }
-  // brevo — the existing SMTP_* configuration, unchanged (requiring password too).
   if (!process.env.SMTP_HOST || !process.env.SMTP_USER || !process.env.SMTP_PASS) return null;
   const rawPort = Number(process.env.SMTP_PORT?.trim() || 587);
   const port = Number.isInteger(rawPort) && rawPort >= 1 && rawPort <= 65535 ? rawPort : 587;
@@ -56,16 +56,12 @@ function provider(name: "brevo" | "zoho"): Provider | null {
   return built[name]!;
 }
 
-// The configured providers in send order: the chosen primary first, then the other
-// as an automatic fallback. Unconfigured providers drop out.
 function mailProviders(): Provider[] {
   const order: ("brevo" | "zoho")[] =
     process.env.EMAIL_PROVIDER?.trim().toLowerCase() === "zoho" ? ["zoho", "brevo"] : ["brevo", "zoho"];
   return order.map(provider).filter((p): p is Provider => p !== null);
 }
 
-// Try each provider in turn; on failure fall through to the next. Throws only if every
-// configured provider failed (the callers wrap this in a never-throw try/catch).
 async function deliver(
   providers: Provider[],
   mail: { to: string; subject: string; html: string; attachments?: { filename: string; content: Buffer; contentType: string }[] },
@@ -74,14 +70,19 @@ async function deliver(
   let lastErr: unknown;
   for (const p of providers) {
     try {
-      await p.transport.sendMail({
-        from: `"${siteName.replace(/["\\\r\n]/g, "")}" <${p.from}>`,
-        ...mail,
-      });
+      await withCircuitBreaker(
+        `smtp-${p.name}`,
+        () =>
+          p.transport.sendMail({
+            from: `"${siteName.replace(/["\\\r\n]/g, "")}" <${p.from}>`,
+            ...mail,
+          }),
+        { failureThreshold: 4, cooldownMs: 60_000, timeoutMs: 16_000 }
+      );
       return;
     } catch (e) {
       lastErr = e;
-      console.error(`Mail failed via ${p.name}`, e);
+      logger.warn("SMTP provider send failed", { provider: p.name, error: e });
     }
   }
   throw lastErr;
@@ -93,18 +94,14 @@ export const esc = (s: string) =>
 type Button = { text: string; url: string };
 type Settings = Awaited<ReturnType<typeof getSettings>>;
 
-// Extra, optional styling/content for richer transactional emails (order summaries etc.).
-// Everything here is presentational — it never changes when or why an email is sent.
 export type MailOpts = {
-  heading?: string; // large title under the header bar
-  badge?: string; // small status pill (e.g. "Payment received")
-  accent?: string; // pill / divider colour (hex); falls back to the brand accent
-  preheader?: string; // inbox preview text (hidden in the body)
-  bodyHtml?: string; // trusted, pre-escaped HTML inserted after the intro lines
+  heading?: string;
+  badge?: string;
+  accent?: string;
+  preheader?: string;
+  bodyHtml?: string;
 };
 
-// A single, modern, responsive email layout used by every message the store sends.
-// Table-based with inline styles so it renders consistently across mail clients.
 export function renderEmail(
   s: Settings,
   subject: string,
@@ -138,7 +135,6 @@ export function renderEmail(
 
   const body = opts.bodyHtml || "";
 
-  // Only link out to real web URLs; ignore anything else (e.g. javascript:/data:) defensively.
   const btnUrl = button && /^https?:\/\//i.test(button.url) ? button.url : "";
   const btn = button && btnUrl
     ? `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:22px 0 6px">
@@ -206,7 +202,7 @@ export function renderEmail(
 </body></html>`;
 }
 
-export async function sendMail(
+export async function sendMailNow(
   to: string,
   subject: string,
   lines: string[],
@@ -216,9 +212,7 @@ export async function sendMail(
 ): Promise<boolean> {
   try {
     if (!to) return false;
-    // Never let a stray CR/LF in the subject (e.g. from an admin-set site name) fold into mail headers.
     subject = subject.replace(/[\r\n]+/g, " ").trim();
-    // Automated tests: write the email to a file instead of sending it
     if (process.env.E2E_MAIL_LOG) {
       const { appendFileSync } = await import("fs");
       appendFileSync(
@@ -228,28 +222,91 @@ export async function sendMail(
       return true;
     }
     const providers = mailProviders();
-    // No email account set up yet (normal while developing): show the email in the terminal instead.
     if (providers.length === 0) {
-      if (process.env.NODE_ENV === "production") {
-        console.warn(`[email not sent: SMTP not configured] Subject: ${subject}`);
-      } else {
-        console.log(`\n[email not sent: SMTP not configured]\nTo: ${to}\nSubject: ${subject}\n${lines.join("\n")}${button ? `\n${button.text}: ${button.url}` : ""}${attachments?.length ? `\n[attachments: ${attachments.map((a) => `${a.filename} (${a.content.length} bytes)`).join(", ")}]` : ""}\n`);
-      }
-      return false;
+      logger.warn("Email skipped: SMTP not configured", { subject });
+      return true;
     }
     const s = await getSettings();
     const html = renderEmail(s, subject, lines, button, opts);
     await deliver(providers, { to, subject, html, attachments }, s.siteName);
     return true;
   } catch (e) {
-    console.error("Mail failed", e); // never break the order flow because of email
+    logger.error("Mail delivery failed", { subject, error: e });
     return false;
   }
 }
 
-// Sends an email whose HTML body is already rendered elsewhere (e.g. a react-email
-// template). Shares the same transport, test-mode/no-SMTP fallbacks and never-throw
-// guarantee as sendMail — `textLines` is only used for the terminal/test previews.
+export async function sendRenderedMailNow(
+  to: string,
+  subject: string,
+  html: string,
+  opts: {
+    attachments?: { filename: string; content: Buffer; contentType: string }[];
+    textLines?: string[];
+  } = {}
+): Promise<boolean> {
+  const { attachments, textLines = [] } = opts;
+  try {
+    if (!to) return false;
+    subject = subject.replace(/[\r\n]+/g, " ").trim();
+    const preview = () =>
+      `To: ${to}\nSubject: ${subject}\n${textLines.join("\n")}${attachments?.length ? `\n[attachments: ${attachments.map((a) => `${a.filename} (${a.content.length} bytes)`).join(", ")}]` : ""}`;
+    if (process.env.E2E_MAIL_LOG) {
+      const { appendFileSync } = await import("fs");
+      appendFileSync(process.env.E2E_MAIL_LOG, `\n[email not sent: test mode]\n${preview()}\n`);
+      return true;
+    }
+    const providers = mailProviders();
+    if (providers.length === 0) {
+      logger.warn("Rendered email skipped: SMTP not configured", { subject });
+      return true;
+    }
+    const s = await getSettings();
+    await deliver(providers, { to, subject, html, attachments }, s.siteName);
+    return true;
+  } catch (e) {
+    logger.error("Rendered mail delivery failed", { subject, error: e });
+    return false;
+  }
+}
+
+// Asynchronous queue-backed wrappers: offloads SMTP from HTTP response latency while keeping E2E test mode deterministic.
+export async function sendMail(
+  to: string,
+  subject: string,
+  lines: string[],
+  button?: Button,
+  attachments?: { filename: string; content: Buffer; contentType: string }[],
+  opts: MailOpts = {}
+): Promise<boolean> {
+  if (!to) return false;
+  if (process.env.E2E_MAIL_LOG) {
+    return sendMailNow(to, subject, lines, button, attachments, opts);
+  }
+  try {
+    await enqueueJob(
+      "send_mail",
+      {
+        to,
+        subject,
+        lines,
+        button,
+        attachments: attachments?.map((a) => ({
+          filename: a.filename,
+          contentBase64: a.content.toString("base64"),
+          contentType: a.contentType,
+        })),
+        opts,
+      },
+      { traceId: getLogContext().traceId }
+    );
+    return true;
+  } catch (e) {
+    logger.warn("Mail enqueue failed; delivering inline fallback", { error: e });
+    return sendMailNow(to, subject, lines, button, attachments, opts);
+  }
+}
+
 export async function sendRenderedMail(
   to: string,
   subject: string,
@@ -259,29 +316,29 @@ export async function sendRenderedMail(
     textLines?: string[];
   } = {}
 ) {
-  const { attachments, textLines = [] } = opts;
+  if (!to) return;
+  if (process.env.E2E_MAIL_LOG) {
+    await sendRenderedMailNow(to, subject, html, opts);
+    return;
+  }
   try {
-    if (!to) return;
-    subject = subject.replace(/[\r\n]+/g, " ").trim();
-    const preview = () =>
-      `To: ${to}\nSubject: ${subject}\n${textLines.join("\n")}${attachments?.length ? `\n[attachments: ${attachments.map((a) => `${a.filename} (${a.content.length} bytes)`).join(", ")}]` : ""}`;
-    if (process.env.E2E_MAIL_LOG) {
-      const { appendFileSync } = await import("fs");
-      appendFileSync(process.env.E2E_MAIL_LOG, `\n[email not sent: test mode]\n${preview()}\n`);
-      return;
-    }
-    const providers = mailProviders();
-    if (providers.length === 0) {
-      if (process.env.NODE_ENV === "production") {
-        console.warn(`[email not sent: SMTP not configured] Subject: ${subject}`);
-      } else {
-        console.log(`\n[email not sent: SMTP not configured]\n${preview()}\n`);
-      }
-      return;
-    }
-    const s = await getSettings();
-    await deliver(providers, { to, subject, html, attachments }, s.siteName);
+    await enqueueJob(
+      "send_rendered_mail",
+      {
+        to,
+        subject,
+        html,
+        textLines: opts.textLines,
+        attachments: opts.attachments?.map((a) => ({
+          filename: a.filename,
+          contentBase64: a.content.toString("base64"),
+          contentType: a.contentType,
+        })),
+      },
+      { traceId: getLogContext().traceId }
+    );
   } catch (e) {
-    console.error("Mail failed", e); // never break the order flow because of email
+    logger.warn("Rendered mail enqueue failed; delivering inline fallback", { error: e });
+    await sendRenderedMailNow(to, subject, html, opts);
   }
 }
