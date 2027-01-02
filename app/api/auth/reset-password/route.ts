@@ -4,11 +4,12 @@ import { prisma } from "@/lib/prisma";
 import { rateLimit, clientIp } from "@/lib/rateLimit";
 import { ok, fail } from "@/lib/api";
 import { hashPassword } from "@/lib/password";
+import { withApiHandler } from "@/lib/apiHandler";
 
 const schema = z.object({ token: z.string().min(10).max(200), password: z.string().min(8).max(100) });
 const hash = (t: string) => crypto.createHash("sha256").update(t).digest("hex");
 
-export async function POST(req: Request) {
+export const POST = withApiHandler(async (req: Request) => {
   if (!(await rateLimit(`reset:${clientIp(req)}`, 10, 900))) return fail("Too many attempts. Try later.", 429);
 
   const p = schema.safeParse(await req.json().catch(() => null));
@@ -39,4 +40,4 @@ export async function POST(req: Request) {
 
   if (!done) return fail("This link is invalid or has expired. Please request a new one.");
   return ok();
-}
+}, { timeoutMs: 12_000, routeLabel: "/api/auth/reset-password" });

@@ -3,8 +3,9 @@ import { prisma } from "@/lib/prisma";
 import { rateLimit, clientIp } from "@/lib/rateLimit";
 import { hashToken } from "@/lib/token";
 import { ok, fail } from "@/lib/api";
+import { withApiHandler } from "@/lib/apiHandler";
 
-export async function POST(req: Request) {
+export const POST = withApiHandler(async (req: Request) => {
   if (!(await rateLimit(`verify:${clientIp(req)}`, 20, 900))) return fail("Too many attempts. Try later.", 429);
   const p = z.object({ token: z.string().min(10).max(200) }).safeParse(await req.json().catch(() => null));
   if (!p.success) return fail("This link is not valid.");
@@ -43,4 +44,4 @@ export async function POST(req: Request) {
   if (!done)
     return fail("This link is invalid or has expired. Log in or register again to get a new one.");
   return ok();
-}
+}, { timeoutMs: 10_000, routeLabel: "/api/auth/verify-email" });

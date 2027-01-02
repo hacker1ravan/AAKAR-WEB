@@ -7,9 +7,10 @@ import { audit } from "@/lib/audit";
 import { encrypt } from "@/lib/crypto";
 import { newSecret, totpUri } from "@/lib/totp";
 import { ok, fail } from "@/lib/api";
+import { withApiHandler } from "@/lib/apiHandler";
 
 // Step 1 of switching on two-factor login: make a secret and show it as a QR code.
-export async function POST(req: Request) {
+export const POST = withApiHandler(async (req: Request) => {
   const s = await requireAdminAny("security:manage");
   if (!s) return fail("Forbidden", 403);
   const me = s.user as any;
@@ -27,4 +28,4 @@ export async function POST(req: Request) {
   await audit({ actor: me, action: "two-factor setup started", ip: clientIp(req) });
   const url = totpUri(secret, u.email, (await getSettings()).siteName);
   return ok({ secret, otpauthUrl: url, qr: await QRCode.toDataURL(url, { margin: 1, width: 220 }) });
-}
+}, { timeoutMs: 12_000, routeLabel: "/api/admin/security/setup" });

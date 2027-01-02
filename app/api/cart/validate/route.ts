@@ -2,13 +2,14 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { rateLimit, clientIp } from "@/lib/rateLimit";
 import { ok, fail } from "@/lib/api";
+import { withApiHandler } from "@/lib/apiHandler";
 
 const schema = z.object({ variantIds: z.array(z.string().min(1)).min(1).max(50) });
 
 // Current price / stock / availability for the variants in a cart, so the cart can refresh
 // values it cached in the browser when the item was added. Read-only; no prices are trusted
 // from the client (checkout and order creation re-price from the database regardless).
-export async function POST(req: Request) {
+export const POST = withApiHandler(async (req: Request) => {
   if (!(await rateLimit(`cartvalidate:${clientIp(req)}`, 120, 600)))
     return fail("Too many requests. Try again shortly.", 429);
 
@@ -45,4 +46,4 @@ export async function POST(req: Request) {
         stock: v.stock,
       })),
   });
-}
+}, { timeoutMs: 8_000, routeLabel: "/api/cart/validate" });

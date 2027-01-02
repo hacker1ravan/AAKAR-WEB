@@ -39,10 +39,12 @@ const nextConfig: NextConfig = {
   // Next's dependency tracer can't see pdfkit's dynamically-loaded standard-font
   // metrics (js/standard-fonts/*.cjs) or AFM data (js/data/*.afm), so on Vercel the
   // serverless bundle ships without them and PDF generation fails with MODULE_NOT_FOUND.
-  // Force-include them for every route that renders an invoice PDF:
+  // Force-include them for every route that reaches invoicePdf(), including queued order emails:
   //  - /invoice/[id]/pdf          → invoicePdf() directly
   //  - /api/admin/orders/[id]     → setOrderStatus() attaches the invoice to the "shipped" email
   //  - /api/orders, .../cancel, /api/cron/expire-orders → also reach setOrderStatus()
+  //  - /api/cron/jobs, /api/admin/observability → processDueJobs() executes queued order_status_notify
+  //  - /api/payment/*, /api/webhooks/* → fallback order paid notification
   outputFileTracingIncludes: {
     "/invoice/[id]/pdf": [
       "./node_modules/pdfkit/js/standard-fonts/**/*",
@@ -61,6 +63,30 @@ const nextConfig: NextConfig = {
       "./node_modules/pdfkit/js/data/**/*",
     ],
     "/api/cron/expire-orders": [
+      "./node_modules/pdfkit/js/standard-fonts/**/*",
+      "./node_modules/pdfkit/js/data/**/*",
+    ],
+    "/api/cron/jobs": [
+      "./node_modules/pdfkit/js/standard-fonts/**/*",
+      "./node_modules/pdfkit/js/data/**/*",
+    ],
+    "/api/admin/observability": [
+      "./node_modules/pdfkit/js/standard-fonts/**/*",
+      "./node_modules/pdfkit/js/data/**/*",
+    ],
+    "/api/payment/verify": [
+      "./node_modules/pdfkit/js/standard-fonts/**/*",
+      "./node_modules/pdfkit/js/data/**/*",
+    ],
+    "/api/payment/phonepe/status": [
+      "./node_modules/pdfkit/js/standard-fonts/**/*",
+      "./node_modules/pdfkit/js/data/**/*",
+    ],
+    "/api/webhooks/razorpay": [
+      "./node_modules/pdfkit/js/standard-fonts/**/*",
+      "./node_modules/pdfkit/js/data/**/*",
+    ],
+    "/api/webhooks/phonepe": [
       "./node_modules/pdfkit/js/standard-fonts/**/*",
       "./node_modules/pdfkit/js/data/**/*",
     ],

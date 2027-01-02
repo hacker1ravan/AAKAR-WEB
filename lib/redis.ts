@@ -119,6 +119,10 @@ async function tcpPipeline(commands: PipelineCmd[]): Promise<RespVal[]> {
       clearTimeout(timer);
       finish(new Error("Redis TCP socket timeout"));
     });
+    socket.once("close", () => {
+      clearTimeout(timer);
+      finish(new Error("Redis TCP socket closed unexpectedly"));
+    });
     socket.on("connect", () => socket.write(payload));
     socket.on("data", (chunk: Buffer) => {
       acc = Buffer.concat([acc, chunk]);

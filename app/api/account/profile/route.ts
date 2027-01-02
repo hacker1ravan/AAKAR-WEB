@@ -4,8 +4,9 @@ import { requireUser } from "@/lib/requireUser";
 import { rateLimit } from "@/lib/rateLimit";
 import { cleanSingleLine } from "@/lib/sanitize";
 import { ok, fail } from "@/lib/api";
+import { withApiHandler } from "@/lib/apiHandler";
 
-export async function PUT(req: Request) {
+export const PUT = withApiHandler(async (req: Request) => {
   const user = await requireUser();
   if (!user) return fail("Please log in", 401);
   if (!(await rateLimit(`profile:${user.id}`, 20, 600))) return fail("Too many requests. Try again shortly.", 429);
@@ -15,4 +16,4 @@ export async function PUT(req: Request) {
   if (!p.success) return fail(p.error.issues[0].message);
   await prisma.user.update({ where: { id: user.id }, data: { name: p.data.name } });
   return ok();
-}
+}, { timeoutMs: 8_000, routeLabel: "/api/account/profile" });

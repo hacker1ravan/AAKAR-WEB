@@ -3,11 +3,11 @@ import { requireUser } from "@/lib/requireUser";
 import { rateLimit } from "@/lib/rateLimit";
 import { audit } from "@/lib/audit";
 import { fail } from "@/lib/api";
-
 import { withCompression } from "@/lib/compress";
+import { withApiHandler } from "@/lib/apiHandler";
 
 // Everything the store holds about the logged-in customer, as a file they can keep.
-export async function GET(req: Request) {
+export const GET = withApiHandler(async (req: Request) => {
   const user = await requireUser();
   if (!user) return fail("Please log in", 401);
   if (!(await rateLimit(`export:${user.id}`, 5, 3600))) return fail("You can download your data 5 times an hour. Try again later.", 429);
@@ -42,4 +42,4 @@ export async function GET(req: Request) {
       },
     })
   );
-}
+}, { timeoutMs: 15_000, routeLabel: "/api/account/export" });

@@ -481,3 +481,31 @@ test("12. /api/health returns 200 when Postgres is healthy and 503 on outage", a
   assert.equal(dDown.status, "unhealthy");
   mockDbState.healthy = true;
 });
+
+test("13. resolveSiteUrl preserves valid DB/local URLs and safely upgrades unconfigured localhost in HTTPS deploys", async () => {
+  const { resolveSiteUrl } = await import("@/lib/settings");
+  const prevNextAuth = process.env.NEXTAUTH_URL;
+  const prevVercel = process.env.VERCEL;
+  const prevProdUrl = process.env.VERCEL_PROJECT_PRODUCTION_URL;
+
+  try {
+    delete process.env.VERCEL;
+    delete process.env.VERCEL_PROJECT_PRODUCTION_URL;
+    process.env.NEXTAUTH_URL = "http://localhost:3000";
+    assert.equal(resolveSiteUrl("http://localhost:3000"), "http://localhost:3000");
+    assert.equal(resolveSiteUrl("not-a-valid-url"), "http://localhost:3000");
+
+    process.env.VERCEL = "1";
+    process.env.NEXTAUTH_URL = "https://shop.example.com/";
+    assert.equal(resolveSiteUrl("http://localhost:3000"), "https://shop.example.com");
+    assert.equal(resolveSiteUrl(""), "https://shop.example.com");
+    assert.equal(resolveSiteUrl("https://custom.example.in/"), "https://custom.example.in");
+  } finally {
+    if (prevNextAuth === undefined) delete process.env.NEXTAUTH_URL;
+    else process.env.NEXTAUTH_URL = prevNextAuth;
+    if (prevVercel === undefined) delete process.env.VERCEL;
+    else process.env.VERCEL = prevVercel;
+    if (prevProdUrl === undefined) delete process.env.VERCEL_PROJECT_PRODUCTION_URL;
+    else process.env.VERCEL_PROJECT_PRODUCTION_URL = prevProdUrl;
+  }
+});

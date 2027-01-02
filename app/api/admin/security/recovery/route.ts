@@ -6,9 +6,10 @@ import { audit } from "@/lib/audit";
 import { decrypt } from "@/lib/crypto";
 import { verifyTotp, newRecoveryCodes } from "@/lib/totp";
 import { ok, fail } from "@/lib/api";
+import { withApiHandler } from "@/lib/apiHandler";
 
 // A fresh set of backup codes (the old ones stop working). Needs a current authenticator code.
-export async function POST(req: Request) {
+export const POST = withApiHandler(async (req: Request) => {
   const s = await requireAdminAny("security:manage");
   if (!s) return fail("Forbidden", 403);
   const me = s.user as any;
@@ -39,4 +40,4 @@ export async function POST(req: Request) {
   if (updated.count !== 1) return fail("That code was already used. Wait for the next code.", 409);
   await audit({ actor: me, action: "backup codes renewed", ip });
   return ok({ recoveryCodes: codes.plain });
-}
+}, { timeoutMs: 12_000, routeLabel: "/api/admin/security/recovery" });

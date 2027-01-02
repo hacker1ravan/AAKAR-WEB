@@ -6,6 +6,7 @@ import { verifyCaptcha } from "@/lib/captcha";
 import { cleanSingleLine } from "@/lib/sanitize";
 import { ok, fail } from "@/lib/api";
 import { hashPassword } from "@/lib/password";
+import { withApiHandler } from "@/lib/apiHandler";
 
 const schema = z.object({
   name: z.string().transform(cleanSingleLine).pipe(z.string().min(1).max(80)),
@@ -15,7 +16,7 @@ const schema = z.object({
   captchaToken: z.string().optional(),
 });
 
-export async function POST(req: Request) {
+export const POST = withApiHandler(async (req: Request) => {
   if (!(await rateLimit(`register:${clientIp(req)}`, 5, 3600))) return fail("Too many attempts. Try later.", 429);
 
   const parsed = schema.safeParse(await req.json().catch(() => null));
@@ -28,8 +29,15 @@ export async function POST(req: Request) {
   const existing = await prisma.user.findUnique({ where: { email } });
 
   if (!existing) {
-    const user = await prisma.user.create({ data: { name, email, password: hash, role: "customer" } }); // role never comes from the client
-    await issueVerification(user);
+    try {
+      const user = await prisma.user.create({ data: { name, email, password: hash, role: "customer" } }); // role never comes from the client
+      await issueVerification(user);
+    } catch (e: any) {
+      if (e?.code === "P2002") {
+        return fail("Email already registered. Log in, or reset your password if you forgot it.", 409);
+      }
+      throw e;
+    }
   } else if (existing.role === "guest") {
     // They checked out as a guest before. Their orders join the new account once the email is confirmed.
     await issueVerification(existing, { name, password: hash });
@@ -42,4 +50,4 @@ export async function POST(req: Request) {
     return fail("Email already registered. Log in, or reset your password if you forgot it.", 409);
   }
   return ok({ success: true, needsVerification: true }, 201);
-}
+}, { timeoutMs: 12_000, routeLabel: "/api/auth/register" });
