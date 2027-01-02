@@ -103,7 +103,7 @@ export default async function ProductPage({ params }: P) {
           <p className="eyebrow">{p.category}</p>
           <div className="flex items-start justify-between gap-3">
             <h1 className="font-serif text-3xl font-semibold tracking-tight md:text-4xl">{p.name}</h1>
-            <HeartButton id={p.id} />
+            <HeartButton id={p.id} name={p.name} />
           </div>
           {reviews.length > 0 && (
             <p className="text-sm text-[var(--ink-soft)]">

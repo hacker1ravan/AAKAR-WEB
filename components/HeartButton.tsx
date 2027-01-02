@@ -1,7 +1,7 @@
 "use client";
 import { useWishlist } from "./WishlistProvider";
 
-export default function HeartButton({ id }: { id: string }) {
+export default function HeartButton({ id, name }: { id: string; name?: string }) {
   const { has, isPending, toggle } = useWishlist();
   const on = has(id);
   const busy = isPending(id);
@@ -12,7 +12,7 @@ export default function HeartButton({ id }: { id: string }) {
       aria-busy={busy}
       aria-label={busy ? "Updating wishlist..." : on ? "Remove from wishlist" : "Add to wishlist"}
       aria-pressed={on}
-      onClick={() => toggle(id)}
+      onClick={() => toggle(id, name)}
       className={`grid place-items-center w-11 h-11 rounded-full bg-white/90 backdrop-blur border border-black/5
         shadow-sm transition hover:scale-110 active:scale-95 disabled:opacity-60 disabled:cursor-wait disabled:hover:scale-100
         ${on ? "text-[var(--accent)]" : "text-[var(--ink-soft)] hover:text-[var(--accent)]"}`}

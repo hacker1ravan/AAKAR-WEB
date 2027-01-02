@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useCart } from "./CartProvider";
 import Button from "./ui/Button";
+import { toast } from "./ToastProvider";
 
 type V = { id: string; size: string; color: string; stock: number };
 type Props = { product: { id: string; name: string; price: number; image: string; variants: V[] } };
@@ -32,9 +33,17 @@ export default function AddToCart({ product }: Props) {
     if (!variant || lockRef.current || maxed) return;
     lockRef.current = true;
     setCooling(true);
+    const nextQty = Math.min(inCartQty + 1, variant.stock);
     add({
       variantId: variant.id, productId: product.id, name: product.name, image: product.image,
       size: variant.size, color: variant.color, price: product.price, max: variant.stock,
+    });
+    toast.cart({
+      dedupeKey: `cart-add-${variant.id}`,
+      title: nextQty >= variant.stock && variant.stock <= 3 ? "Added to cart (last available)" : "Added to cart",
+      message: `${product.name} · ${variant.color}, ${variant.size} (${nextQty} in bag)`,
+      image: product.image,
+      action: { label: "View cart →", href: "/cart" },
     });
     setAdded(true);
     if (timerRef.current !== null) window.clearTimeout(timerRef.current);

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { signOut, useSession } from "next-auth/react";
 import { useCart } from "./CartProvider";
 import { canAccessAdminPanel } from "@/lib/rbac";
+import { toast } from "./ToastProvider";
 
 /**
  * Storefront mobile navigation: a hamburger button (shown only below md)
@@ -145,6 +146,7 @@ export default function MobileMenu() {
                       onClick={() => {
                         if (signingOut) return;
                         setSigningOut(true);
+                        toast.info("Signing out…", undefined, { dedupeKey: "auth-logout" });
                         close();
                         signOut({ callbackUrl: "/" });
                       }}

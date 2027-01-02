@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { toast } from "@/components/ToastProvider";
 
 export function useDebouncedValue<T>(value: T, delayMs = 350): T {
   const [debounced, setDebounced] = useState(value);
@@ -19,7 +20,7 @@ export function useForm<T extends Record<string, any>>(initial: T) {
   return { values, setValues, field };
 }
 
-export function useAction() {
+export function useAction(opts?: { toast?: boolean }) {
   const [loading, setLoading] = useState(false);
   const [msg, setMsg] = useState("");
   const [status, setStatus] = useState<"" | "ok" | "error">("");
@@ -34,9 +35,16 @@ export function useAction() {
       await fn();
       setMsg(success);
       setStatus("ok");
+      if (opts?.toast !== false && success) {
+        toast.success(success);
+      }
     } catch (e: unknown) {
-      setMsg(e instanceof Error ? e.message : String(e || "Request failed"));
+      const errMsg = e instanceof Error ? e.message : String(e || "Request failed");
+      setMsg(errMsg);
       setStatus("error");
+      if (opts?.toast !== false) {
+        toast.error("Action failed", errMsg);
+      }
     } finally {
       inFlight.current = false;
       setLoading(false);

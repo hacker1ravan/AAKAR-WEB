@@ -52,7 +52,7 @@ export default function ProductCard({ p, priority = false }: { p: any; priority?
       </Link>
 
       <div className="absolute right-2.5 top-2.5 opacity-95 transition group-hover:opacity-100">
-        <HeartButton id={p.id} />
+        <HeartButton id={p.id} name={p.name} />
       </div>
     </div>
   );

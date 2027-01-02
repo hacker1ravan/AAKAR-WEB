@@ -6,6 +6,7 @@ import Link from "next/link";
 import { api } from "@/lib/fetcher";
 import { FormMessage } from "@/components/ui/fields";
 import { startNavigationFeedback } from "@/components/NavigationFeedback";
+import { toast } from "@/components/ToastProvider";
 import TurnstileWidget, { captchaConfigured } from "@/components/TurnstileWidget";
 
 export default function LoginForm({ next, verified }: { next: string; verified: boolean }) {
@@ -27,7 +28,9 @@ export default function LoginForm({ next, verified }: { next: string; verified: 
     e.preventDefault();
     if (submitLock.current) return;
     if (!needCode && captchaConfigured && !captchaToken) {
-      setError("Please complete the verification check.");
+      const m = "Please complete the verification check.";
+      setError(m);
+      toast.error("Verification needed", m);
       return;
     }
     submitLock.current = true;
@@ -45,7 +48,9 @@ export default function LoginForm({ next, verified }: { next: string; verified: 
         redirect: false,
       });
     } catch {
-      setError("Could not reach the server. Please try again.");
+      const m = "Could not reach the server. Please try again.";
+      setError(m);
+      toast.error("Connection error", m);
       return;
     } finally {
       submitLock.current = false;
@@ -53,16 +58,28 @@ export default function LoginForm({ next, verified }: { next: string; verified: 
       setLoading(false);
     }
     if (res?.error === "EMAIL_NOT_VERIFIED") {
+      const m = "Please confirm your email first. We sent you a link when you registered.";
       setNotVerified(true);
-      return setError("Please confirm your email first. We sent you a link when you registered.");
+      toast.warn("Email confirmation required", m);
+      return setError(m);
     }
     if (res?.error === "TWO_FACTOR_REQUIRED") {
+      const m = "Enter the 6-digit code from your authenticator app. If you lost your phone, use a backup code.";
       setNeedCode(true);
-      return setInfo("Enter the 6-digit code from your authenticator app. If you lost your phone, use a backup code.");
+      toast.info("Two-factor authentication", "Enter the 6-digit code from your authenticator app.");
+      return setInfo(m);
     }
-    if (res?.error === "TWO_FACTOR_INVALID") return setError("That code is not correct. Try the newest code, or a backup code.");
-    if (res?.error)
-      return setError(res.error === "CredentialsSignin" ? "Invalid email or password" : res.error);
+    if (res?.error === "TWO_FACTOR_INVALID") {
+      const m = "That code is not correct. Try the newest code, or a backup code.";
+      toast.error("Invalid 2FA code", m);
+      return setError(m);
+    }
+    if (res?.error) {
+      const m = res.error === "CredentialsSignin" ? "Invalid email or password" : res.error;
+      toast.error("Sign in failed", m);
+      return setError(m);
+    }
+    toast.success("Signed in", "Welcome back!");
     startNavigationFeedback(next);
     router.push(next);
     router.refresh();
@@ -73,11 +90,14 @@ export default function LoginForm({ next, verified }: { next: string; verified: 
     setResending(true);
     try {
       await api("/api/auth/resend-verification", "POST", { email });
-      setInfo("If this email needs confirming, we have sent a new link. Check your inbox and spam folder.");
+      const m = "If this email needs confirming, we have sent a new link. Check your inbox and spam folder.";
+      setInfo(m);
       setError("");
       setNotVerified(false);
+      toast.success("Verification email sent", "Check your inbox and spam folder.");
     } catch (e: any) {
       setError(e.message);
+      toast.error("Could not resend email", e.message);
     } finally {
       setResending(false);
     }

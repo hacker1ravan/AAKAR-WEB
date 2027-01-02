@@ -1,6 +1,7 @@
 "use client";
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { api } from "@/lib/fetcher";
+import { toast } from "./ToastProvider";
 
 export type CartItem = {
   variantId: string; productId: string; name: string; image: string;
@@ -21,6 +22,8 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   const [items, setItems] = useState<CartItem[]>([]);
   const [ready, setReady] = useState(false);
   const [validating, setValidating] = useState(false);
+  const itemsRef = useRef<CartItem[]>([]);
+  itemsRef.current = items;
 
   useEffect(() => {
     let stored: CartItem[] = [];
@@ -40,6 +43,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       }
     } catch {}
     setItems(stored);
+    itemsRef.current = stored;
     setReady(true);
     if (!stored.length) return;
 
@@ -55,18 +59,32 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       .then(({ items: fresh }) => {
         if (!live) return;
         const by = new Map(fresh.map((f) => [f.variantId, f]));
+        let adjusted = false;
         setItems((cur) =>
           cur
             .map((i) => {
               const f = by.get(i.variantId);
               // A validated item the server did not return is gone or hidden: drop it.
               // An item we never asked about (added after mount) is left untouched.
-              if (!f) return asked.has(i.variantId) ? null : i;
-              if (f.stock < 1) return null;
-              return { ...i, name: f.name, image: f.image, price: f.price, max: f.stock, qty: Math.min(i.qty, f.stock) };
+              if (!f) {
+                if (asked.has(i.variantId)) adjusted = true;
+                return asked.has(i.variantId) ? null : i;
+              }
+              if (f.stock < 1) {
+                adjusted = true;
+                return null;
+              }
+              const nextQty = Math.min(i.qty, f.stock);
+              if (nextQty !== i.qty || f.price !== i.price) adjusted = true;
+              return { ...i, name: f.name, image: f.image, price: f.price, max: f.stock, qty: nextQty };
             })
             .filter((i): i is CartItem => i !== null)
         );
+        if (adjusted) {
+          toast.warn("Cart updated", "Availability or prices changed for items in your bag.", {
+            dedupeKey: "cart-reconcile",
+          });
+        }
       })
       .catch(() => {})
       .finally(() => {
@@ -84,9 +102,45 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         ? p.map((x) => (x.variantId === i.variantId ? { ...x, qty: Math.min(x.qty + qty, i.max) } : x))
         : [...p, { ...i, qty: Math.min(qty, i.max) }]
     );
-  const remove = (id: string) => setItems((p) => p.filter((x) => x.variantId !== id));
-  const setQty = (id: string, q: number) =>
-    q < 1 ? remove(id) : setItems((p) => p.map((x) => (x.variantId === id ? { ...x, qty: Math.min(q, x.max) } : x)));
+
+  const remove = (id: string) => {
+    const target = itemsRef.current.find((x) => x.variantId === id);
+    setItems((p) => p.filter((x) => x.variantId !== id));
+    if (target) {
+      const { qty, ...rest } = target;
+      toast.info(`Removed ${target.name}`, `${target.color} · ${target.size}`, {
+        dedupeKey: `cart-rm-${id}`,
+        image: target.image,
+        action: {
+          label: "Undo",
+          onClick: () => {
+            add(rest, qty);
+            toast.cart({
+              dedupeKey: `cart-add-${id}`,
+              title: "Restored to cart",
+              message: `${target.name} · ${target.color}, ${target.size}`,
+              image: target.image,
+              action: { label: "View cart →", href: "/cart" },
+            });
+          },
+        },
+      });
+    }
+  };
+
+  const setQty = (id: string, q: number) => {
+    if (q < 1) {
+      remove(id);
+      return;
+    }
+    const target = itemsRef.current.find((x) => x.variantId === id);
+    setItems((p) => p.map((x) => (x.variantId === id ? { ...x, qty: Math.min(q, x.max) } : x)));
+    if (target && q >= target.max && target.qty < target.max) {
+      toast.info("Maximum stock selected", `Only ${target.max} left in stock for ${target.name}`, {
+        dedupeKey: `cart-max-${id}`,
+      });
+    }
+  };
 
   return (
     <Cart.Provider value={{
