@@ -2,6 +2,7 @@ import { notFound, redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { getSettings } from "@/lib/settings";
 import { requireUser } from "@/lib/requireUser";
+import { hasPermission } from "@/lib/rbac";
 import OrderView from "@/components/OrderView";
 
 export const metadata = { title: "Order", robots: { index: false } };
@@ -18,7 +19,7 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
     }),
     getSettings(),
   ]);
-  const isAdmin = user.role === "admin" && (process.env.ADMIN_REQUIRE_2FA !== "1" || !!user.tf);
+  const isAdmin = hasPermission(user.role, "orders:read") && (process.env.ADMIN_REQUIRE_2FA !== "1" || !!user.tf);
   if (!order || (order.userId !== user.id && !isAdmin)) notFound();
 
   return <OrderView order={order} returnWindowDays={s.returnWindowDays} invoiceHref={`/invoice/${order.id}`} />;

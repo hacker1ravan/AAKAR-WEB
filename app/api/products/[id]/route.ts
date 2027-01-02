@@ -1,19 +1,19 @@
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { adminRoute, ok, fail } from "@/lib/api";
+import { adminRoute, compressedOk, ok, fail } from "@/lib/api";
 import { rateLimit, clientIp } from "@/lib/rateLimit";
 import { productSchema } from "@/lib/schemas";
-import { revalidateCatalog } from "@/lib/catalog";
+import { getCategoriesCached, getProductCached, revalidateCatalog } from "@/lib/catalog";
 
 export const GET = async (req: Request, ctx: { params: Promise<{ id: string }> }) => {
   if (!(await rateLimit(`product:${clientIp(req)}`, 120, 600)))
     return fail("Too many requests. Try again shortly.", 429);
   const { id } = await ctx.params;
-  const p = await prisma.product.findUnique({ where: { id }, include: { variants: true } });
+  const [p, cats] = await Promise.all([getProductCached(id), getCategoriesCached()]);
   if (!p || !p.active) return fail("Not found", 404);
-  const cat = await prisma.category.findUnique({ where: { name: p.category }, select: { active: true } });
+  const cat = cats.find((c) => c.name === p.category);
   if (cat && !cat.active) return fail("Not found", 404);
-  return ok(p);
+  return compressedOk(req, p);
 };
 
 export const PUT = adminRoute(async (_, { params, body }) => {
@@ -24,7 +24,8 @@ export const PUT = adminRoute(async (_, { params, body }) => {
   const existing = await prisma.product.findUnique({ where: { id: params.id }, select: { id: true } });
   if (!existing) return fail("Not found", 404);
 
-  const keep = variants.filter((v) => v.id).map((v) => v.id!);
+  const existingVars = variants.filter((v) => v.id);
+  const keep = existingVars.map((v) => v.id!);
   if (keep.length > 0) {
     const ownedCount = await prisma.variant.count({ where: { productId: params.id, id: { in: keep } } });
     if (ownedCount !== new Set(keep).size) {
@@ -32,27 +33,31 @@ export const PUT = adminRoute(async (_, { params, body }) => {
     }
   }
 
-  await prisma.$transaction([
-    prisma.variant.deleteMany({ where: { productId: params.id, id: { notIn: keep } } }),
-    ...variants
-      .filter((v) => v.id)
-      .map((v) =>
-        prisma.variant.updateMany({
-          where: { id: v.id!, productId: params.id },
-          data: { size: v.size, color: v.color, stock: v.stock },
-        })
-      ),
-    prisma.product.update({
+  await prisma.$transaction(async (tx) => {
+    await tx.variant.deleteMany({ where: { productId: params.id, id: { notIn: keep } } });
+    if (existingVars.length > 0) {
+      const ids = existingVars.map((v) => v.id!);
+      const sizes = existingVars.map((v) => v.size);
+      const colors = existingVars.map((v) => v.color);
+      const stocks = existingVars.map((v) => v.stock);
+      await tx.$executeRaw`
+        UPDATE "Variant" AS v
+        SET "size" = u.size, "color" = u.color, "stock" = u.stock
+        FROM UNNEST(${ids}::text[], ${sizes}::text[], ${colors}::text[], ${stocks}::int[]) AS u(id, size, color, stock)
+        WHERE v."id" = u.id AND v."productId" = ${params.id}
+      `;
+    }
+    await tx.product.update({
       where: { id: params.id },
       data: {
         ...data,
         variants: { create: variants.filter((v) => !v.id).map(({ id, ...v }) => v) },
       },
-    }),
-  ]);
+    });
+  });
   revalidateCatalog({ products: true, productIds: [params.id] });
   return ok(await prisma.product.findUnique({ where: { id: params.id }, include: { variants: true } }));
-}, productSchema);
+}, { schema: productSchema, permission: "products:write" });
 
 const patchSchema = z.object({
   price: z.number().int().positive().max(2_000_000_000).optional(),
@@ -70,7 +75,7 @@ export const PATCH = adminRoute(async (_, { params, body }) => {
   const updated = await prisma.product.update({ where: { id: params.id }, data: body });
   revalidateCatalog({ products: true, productIds: [params.id] });
   return ok(updated);
-}, patchSchema);
+}, { schema: patchSchema, permission: "products:write" });
 
 export const DELETE = adminRoute(async (_, { params }) => {
   await prisma.$transaction([
@@ -81,4 +86,4 @@ export const DELETE = adminRoute(async (_, { params }) => {
   ]);
   revalidateCatalog({ products: true, productIds: [params.id], reviewProductId: params.id });
   return ok();
-});
+}, { permission: "products:write" });

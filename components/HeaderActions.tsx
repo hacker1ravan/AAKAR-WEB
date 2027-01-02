@@ -3,6 +3,7 @@ import { useRef, useState } from "react";
 import Link from "next/link";
 import { signOut, useSession } from "next-auth/react";
 import { useCart } from "./CartProvider";
+import { canAccessAdminPanel } from "@/lib/rbac";
 
 // Shared look for a header utility action: icon + label in a soft hover pill.
 const action =
@@ -74,7 +75,7 @@ export default function HeaderActions() {
           <Link href="/wishlist" className={action}><Heart /><span>Wishlist</span></Link>
           <Link href="/orders" className={action}><Box /><span>Orders</span></Link>
           <Link href="/account" className={action}><User /><span>Account</span></Link>
-          {user.role === "admin" && <Link href="/admin" className={action}><Shield /><span>Admin</span></Link>}
+          {canAccessAdminPanel(user.role) && <Link href="/admin" className={action}><Shield /><span>Admin</span></Link>}
           <button type="button" disabled={signingOut} onClick={handleLogout} className={`${action} cursor-pointer disabled:opacity-50 disabled:cursor-wait`}>
             <LogOut /><span>{signingOut ? "Signing out..." : "Logout"}</span>
           </button>

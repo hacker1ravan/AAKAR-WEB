@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import Link from "next/link";
 import { signOut, useSession } from "next-auth/react";
 import { useCart } from "./CartProvider";
+import { canAccessAdminPanel } from "@/lib/rbac";
 
 /**
  * Storefront mobile navigation: a hamburger button (shown only below md)
@@ -135,7 +136,7 @@ export default function MobileMenu() {
                     <Link href="/wishlist" onClick={close} className={linkCls}><span className={label}><Heart />Wishlist</span></Link>
                     <Link href="/orders" onClick={close} className={linkCls}><span className={label}><Box />Orders</span></Link>
                     <Link href="/account" onClick={close} className={linkCls}><span className={label}><User />Account</span></Link>
-                    {user.role === "admin" && (
+                    {canAccessAdminPanel(user.role) && (
                       <Link href="/admin" onClick={close} className={linkCls}><span className={label}><Shield />Admin</span></Link>
                     )}
                     <button

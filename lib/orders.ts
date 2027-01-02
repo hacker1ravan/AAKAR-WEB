@@ -88,15 +88,25 @@ export async function setOrderStatus(orderId: string, status: string, o: Opts = 
     if (claim.count === 0)
       throw new OrderError("This order has already moved on and can no longer be changed here.");
 
-    // Cancelling puts the stock (and the coupon use) back, exactly once.
+    // Cancelling puts the stock (and the coupon use) back, exactly once in a single batched query.
     const restockedProductIds: string[] = [];
     if (status === "cancelled") {
-      for (const i of prev.items) {
-        await tx.variant.updateMany({
-          where: { id: i.variantId },
-          data: { stock: { increment: i.quantity } },
-        });
-        if (i.productId) restockedProductIds.push(i.productId);
+      if (prev.items.length > 0) {
+        const variantIds = prev.items.map((i) => i.variantId);
+        const quantities = prev.items.map((i) => i.quantity);
+        await tx.$executeRaw`
+          UPDATE "Variant" AS v
+          SET "stock" = v."stock" + agg.qty
+          FROM (
+            SELECT id, SUM(qty)::int AS qty
+            FROM UNNEST(${variantIds}::text[], ${quantities}::int[]) AS t(id, qty)
+            GROUP BY id
+          ) AS agg
+          WHERE v."id" = agg.id
+        `;
+        for (const i of prev.items) {
+          if (i.productId) restockedProductIds.push(i.productId);
+        }
       }
       if (prev.couponCode)
         await tx.coupon.updateMany({

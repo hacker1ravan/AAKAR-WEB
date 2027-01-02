@@ -1,9 +1,9 @@
 import crypto from "crypto";
-import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { rateLimit, clientIp } from "@/lib/rateLimit";
 import { ok, fail } from "@/lib/api";
+import { hashPassword } from "@/lib/password";
 
 const schema = z.object({ token: z.string().min(10).max(200), password: z.string().min(8).max(100) });
 const hash = (t: string) => crypto.createHash("sha256").update(t).digest("hex");
@@ -18,7 +18,7 @@ export async function POST(req: Request) {
   if (!rec || rec.expiresAt < new Date())
     return fail("This link is invalid or has expired. Please request a new one.");
 
-  const newHash = await bcrypt.hash(p.data.password, 10);
+  const newHash = await hashPassword(p.data.password);
   const done = await prisma.$transaction(async (tx) => {
     const claimed = await tx.passwordReset.deleteMany({
       where: { id: rec.id, expiresAt: { gt: new Date() } },

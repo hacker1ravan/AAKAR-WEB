@@ -1,9 +1,9 @@
-import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/requireUser";
 import { rateLimit } from "@/lib/rateLimit";
 import { ok, fail } from "@/lib/api";
+import { hashPassword, verifyPassword } from "@/lib/password";
 
 const schema = z.object({
   currentPassword: z.string().min(1, "Enter your current password").max(100),
@@ -20,8 +20,8 @@ export async function PUT(req: Request) {
   if (p.data.currentPassword === p.data.newPassword) return fail("Choose a password you have not used just now");
 
   const row = await prisma.user.findUnique({ where: { id: user.id }, select: { password: true } });
-  if (!row || !(await bcrypt.compare(p.data.currentPassword, row.password))) return fail("Your current password is not correct");
+  if (!row || !(await verifyPassword(p.data.currentPassword, row.password))) return fail("Your current password is not correct");
 
-  await prisma.user.update({ where: { id: user.id }, data: { password: await bcrypt.hash(p.data.newPassword, 10), sessionVersion: { increment: 1 } } });
+  await prisma.user.update({ where: { id: user.id }, data: { password: await hashPassword(p.data.newPassword), sessionVersion: { increment: 1 } } });
   return ok();
 }

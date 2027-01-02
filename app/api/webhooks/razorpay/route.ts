@@ -1,10 +1,13 @@
 import crypto from "crypto";
 import { markOrderPaid } from "@/lib/orders";
+import { rateLimit, clientIp } from "@/lib/rateLimit";
 
 const MAX_WEBHOOK_BYTES = 256 * 1024;
 
 // backup confirmation: still works if the customer pays and closes the tab
 export async function POST(req: Request) {
+  if (!(await rateLimit(`wh-rp:${clientIp(req)}`, 300, 60)))
+    return new Response("Too many requests", { status: 429 });
   // Refuse rather than validate against an empty-key HMAC if the webhook secret is missing.
   const secret = process.env.RAZORPAY_WEBHOOK_SECRET;
   if (!secret) return new Response("Webhook not configured", { status: 500 });

@@ -2,6 +2,7 @@ import { cache } from "react";
 import { unstable_cache, revalidateTag } from "next/cache";
 import { prisma } from "./prisma";
 import { getSettings } from "./settings";
+import { bumpCacheTags, redisCached } from "./redis";
 
 export const PAGE_TITLES: Record<string, string> = {
   "privacy-policy": "Privacy Policy",
@@ -113,13 +114,20 @@ export async function getFreshPage(slug: string) {
 
 // The page and its metadata can ask for a missing page at the same moment, so creating it must never fail.
 export const getPage = cache((slug: string) =>
-  unstable_cache(() => getFreshPage(slug), ["store-page", slug], {
-    revalidate: 300,
-    tags: ["pages", `page:${slug}`],
-  })()
+  redisCached(`store-page:${slug}`, ["pages", `page:${slug}`], 300, () =>
+    unstable_cache(() => getFreshPage(slug), ["store-page", slug], {
+      revalidate: 300,
+      tags: ["pages", `page:${slug}`],
+    })()
+  )
 );
 
 export function revalidatePage(slug: string) {
-  revalidateTag("pages");
-  revalidateTag(`page:${slug}`);
+  try {
+    revalidateTag("pages");
+    revalidateTag(`page:${slug}`);
+  } catch {
+    // ignore outside Next.js request context
+  }
+  void bumpCacheTags(["pages", `page:${slug}`]);
 }

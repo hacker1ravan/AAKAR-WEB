@@ -1,4 +1,3 @@
-import bcrypt from "bcryptjs";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { fail, ok } from "@/lib/api";
@@ -10,6 +9,7 @@ import { prisma } from "@/lib/prisma";
 import { clientIp, rateLimit } from "@/lib/rateLimit";
 import { requireAdmin } from "@/lib/requireAdmin";
 import { revalidateSettings } from "@/lib/settings";
+import { verifyPassword } from "@/lib/password";
 
 export const dynamic = "force-dynamic";
 
@@ -21,7 +21,7 @@ const restoreRequestSchema = z.object({
 });
 
 export async function POST(req: Request) {
-  const session = await requireAdmin();
+  const session = await requireAdmin("backups:manage");
   if (!session) return fail("Forbidden", 403);
 
   const me = session.user as { id?: string; email?: string | null };
@@ -56,7 +56,7 @@ export async function POST(req: Request) {
   const user = me.id
     ? await prisma.user.findUnique({ where: { id: me.id }, select: { id: true, email: true, password: true } })
     : null;
-  if (!user || !(await bcrypt.compare(reqCheck.data.password, user.password))) {
+  if (!user || !(await verifyPassword(reqCheck.data.password, user.password))) {
     await audit({ actor: me, action: "database restore failed (wrong password)", target: reqCheck.data.mode, ip });
     return fail("Your password is not correct", 403);
   }

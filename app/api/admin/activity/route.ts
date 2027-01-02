@@ -28,4 +28,4 @@ export const GET = adminRoute(async (req) => {
     take: PAGE_SIZE,
   });
   return ok({ rows, total, page, pages });
-});
+}, { permission: "activity:view" });

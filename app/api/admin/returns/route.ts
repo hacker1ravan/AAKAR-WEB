@@ -23,4 +23,4 @@ export const GET = adminRoute(async (req) => {
     take: PAGE_SIZE,
   });
   return ok({ returns, total, page, pages });
-});
+}, { permission: "returns:read" });

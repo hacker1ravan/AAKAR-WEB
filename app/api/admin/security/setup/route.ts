@@ -10,7 +10,7 @@ import { ok, fail } from "@/lib/api";
 
 // Step 1 of switching on two-factor login: make a secret and show it as a QR code.
 export async function POST(req: Request) {
-  const s = await requireAdminAny();
+  const s = await requireAdminAny("security:manage");
   if (!s) return fail("Forbidden", 403);
   const me = s.user as any;
   if (!(await rateLimit(`2fa-setup:${me.id}`, 10, 900))) return fail("Too many attempts. Try again in 15 minutes.", 429);

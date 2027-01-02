@@ -14,10 +14,12 @@ export const metadata: Metadata = {
 };
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
-  // second check behind the middleware: only a logged-in admin sees any admin page
+  // second check behind the middleware: only an authenticated staff member sees any admin page
   const session = await requireAdminAny();
   if (!session) redirect("/login?next=/admin");
-  const need2fa = process.env.ADMIN_REQUIRE_2FA === "1" && !(session.user as any)?.tf;
+  const user = session.user as { role?: string; tf?: boolean };
+  const role = user.role ?? "customer";
+  const need2fa = process.env.ADMIN_REQUIRE_2FA === "1" && !user.tf;
 
   let counts: AdminQueueCounts = {
     lowStock: 0,
@@ -41,7 +43,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
 
   return (
     <div className="admin-shell">
-      <AdminNav counts={counts} />
+      <AdminNav counts={counts} role={role} />
       <main className="admin-main">{children}</main>
     </div>
   );

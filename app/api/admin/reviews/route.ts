@@ -23,4 +23,4 @@ export const GET = adminRoute(async (req) => {
     take: PAGE_SIZE,
   });
   return ok({ reviews, total, page, pages });
-});
+}, { permission: "reviews:moderate" });

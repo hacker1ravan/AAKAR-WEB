@@ -23,4 +23,4 @@ export const POST = adminRoute(async (_, { params }) => {
   });
   revalidateCatalog({ products: true });
   return ok({ id: copy.id }, 201);
-});
+}, { permission: "products:write" });

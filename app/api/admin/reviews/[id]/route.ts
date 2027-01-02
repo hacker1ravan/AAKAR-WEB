@@ -9,11 +9,11 @@ export const PUT = adminRoute(
     revalidateCatalog({ reviewProductId: r.productId });
     return ok(r);
   },
-  z.object({ status: z.enum(["approved", "rejected"]) })
+  { schema: z.object({ status: z.enum(["approved", "rejected"]) }), permission: "reviews:moderate" }
 );
 
 export const DELETE = adminRoute(async (_, { params }) => {
   const r = await prisma.review.delete({ where: { id: params.id } });
   revalidateCatalog({ reviewProductId: r.productId });
   return ok();
-});
+}, { permission: "reviews:moderate" });

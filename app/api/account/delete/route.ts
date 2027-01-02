@@ -1,4 +1,3 @@
-import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/requireUser";
@@ -6,6 +5,7 @@ import { rateLimit } from "@/lib/rateLimit";
 import { audit } from "@/lib/audit";
 import { newToken } from "@/lib/token";
 import { ok, fail } from "@/lib/api";
+import { hashPassword, verifyPassword } from "@/lib/password";
 
 const schema = z.object({ password: z.string().min(1).max(100), confirm: z.literal("DELETE") });
 
@@ -21,10 +21,10 @@ export async function POST(req: Request) {
   if (!p.success) return fail('Enter your password and type DELETE to confirm');
 
   const row = await prisma.user.findUnique({ where: { id: user.id }, select: { password: true } });
-  if (!row || !(await bcrypt.compare(p.data.password, row.password))) return fail("Your password is not correct");
+  if (!row || !(await verifyPassword(p.data.password, row.password))) return fail("Your password is not correct");
 
   const id = user.id;
-  const randomPassword = await bcrypt.hash(newToken(), 10);
+  const randomPassword = await hashPassword(newToken());
   const res = await prisma.$transaction(async (tx) => {
     const open = await tx.order.count({
       where: {

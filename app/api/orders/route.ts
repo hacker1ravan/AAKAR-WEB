@@ -1,4 +1,3 @@
-import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/requireUser";
@@ -16,6 +15,7 @@ import { ok, fail } from "@/lib/api";
 import { verifyCaptcha } from "@/lib/captcha";
 import { cleanSingleLine, stripControlChars } from "@/lib/sanitize";
 import { revalidateCatalog } from "@/lib/catalog";
+import { hashPassword } from "@/lib/password";
 
 const schema = z.object({
   items: z.array(z.object({ variantId: z.string().min(1), qty: z.number().int().min(1).max(10) })).min(1).max(50),
@@ -58,7 +58,7 @@ export async function POST(req: Request) {
     if (!guest) {
       try {
         guest = await prisma.user.create({
-          data: { email, name: address.shippingName, password: await bcrypt.hash(newToken(), 10), role: "guest" },
+          data: { email, name: address.shippingName, password: await hashPassword(newToken()), role: "guest" },
         });
       } catch {
         guest = await prisma.user.findUnique({ where: { email } }); // created by a parallel request
@@ -94,17 +94,35 @@ export async function POST(req: Request) {
               : "Cash on Delivery is not available for this order"
           );
 
-        // reserve stock: the update only succeeds if enough stock is left
-        for (const { variant: v, qty } of cart.lines) {
-          const r = await tx.variant.updateMany({
-            where: { id: v.id, stock: { gte: qty } },
-            data: { stock: { decrement: qty } },
-          });
-          if (r.count === 0) throw new UserError(`${v.product.name} (${v.size}) is out of stock`);
+        // Batch-reserve stock in a single atomic SQL UPDATE (sorted by id to prevent deadlocks).
+        const sortedLines = [...cart.lines].sort((a, b) => a.variant.id.localeCompare(b.variant.id));
+        const variantIds = sortedLines.map((l) => l.variant.id);
+        const qtys = sortedLines.map((l) => l.qty);
+        const updatedRows = await tx.$queryRaw<{ id: string; stock: number }[]>`
+          WITH req(id, qty) AS (
+            SELECT * FROM UNNEST(${variantIds}::text[], ${qtys}::int[])
+          )
+          UPDATE "Variant" AS v
+          SET "stock" = v."stock" - req.qty
+          FROM req
+          WHERE v."id" = req.id AND v."stock" >= req.qty
+          RETURNING v."id", v."stock"
+        `;
+        if (updatedRows.length !== sortedLines.length) {
+          const okIds = new Set(updatedRows.map((r) => r.id));
+          const failedLine = sortedLines.find((l) => !okIds.has(l.variant.id));
+          throw new UserError(
+            failedLine ? `${failedLine.variant.product.name} (${failedLine.variant.size}) is out of stock` : "One or more items are out of stock"
+          );
+        }
+        const stockAfterById = new Map(updatedRows.map((r) => [r.id, r.stock]));
+        const threshold = cart.s.lowStockThreshold;
+        for (const { variant: v, qty } of sortedLines) {
           orderedProductIds.push(v.productId);
-          const after = await tx.variant.findUnique({ where: { id: v.id }, select: { stock: true } });
-          const t = cart.s.lowStockThreshold;
-          if (after && after.stock + qty > t && after.stock <= t) crossed.push(v.id);
+          const stockAfter = stockAfterById.get(v.id);
+          if (stockAfter !== undefined && stockAfter + qty > threshold && stockAfter <= threshold) {
+            crossed.push(v.id);
+          }
         }
 
         const usedCoupon = cart.coupon && cart.discount > 0 ? cart.coupon : null;

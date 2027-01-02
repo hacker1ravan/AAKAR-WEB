@@ -29,9 +29,9 @@ Concretely, a "UI/UX improvement" may touch: Tailwind/`className` values, `app/g
 ```
 app/            Routes (App Router): (store) storefront, admin, auth pages, api/
 components/     React components: storefront (root), admin/, ui/ primitives
-lib/            Business logic & server helpers (pricing, catalog cache, auth, mail, prisma, …)
+lib/            Business logic & server helpers (pricing, Redis/catalog cache, Argon2id auth, RBAC, Brotli compression, prisma, …)
 prisma/         schema.prisma + migrations/ + seeds + rls.sql (opt-in PostgreSQL RLS script)
-middleware.ts   Enforces HTTPS (prod), API CORS/same-origin guard, and /admin/** auth/2FA/noindex
+middleware.ts   Enforces HTTPS (prod), API CORS/same-origin guard, and /admin/** RBAC/2FA/noindex
 next.config.ts  Enforced CSP, CORP/COOP/HSTS/noindex headers, image config, production hard-defaults
 app/globals.css Design system: tokens, .btn/.chip/.card, utilities, keyframes
 app/layout.tsx  Root layout — injects admin-editable brand tokens onto <body>
@@ -57,7 +57,7 @@ app/layout.tsx  Root layout — injects admin-editable brand tokens onto <body>
 /return-policy         (store)/return-policy/page.tsx
 ```
 
-### Admin — `app/admin/` (wrapped by `app/admin/layout.tsx`; protected by `middleware.ts` + server-side `requireAdminPage`)
+### Admin — `app/admin/` (wrapped by `app/admin/layout.tsx`; protected by `middleware.ts` + server-side `requireAdminPage` + `lib/rbac.ts`)
 ```
 /admin                 admin/page.tsx              Dashboard (Charts)
 /admin/products        + products/new, products/[id], ProductForm.tsx
@@ -67,6 +67,7 @@ app/layout.tsx  Root layout — injects admin-editable brand tokens onto <body>
 /admin/sales, /admin/low-stock, /admin/activity (audit log)
 /admin/settings        Branding/theming, couriers, etc.
 /admin/security        2FA setup/disable/recovery
+/admin/users           Team & RBAC role assignment (admin only)
 ```
 
 ### Auth & standalone (outside store/admin layouts)
@@ -90,16 +91,16 @@ payment/     create-order, verify        → Razorpay + HMAC (lib/crypto, lib/ra
              phonepe/create, phonepe/status → PhonePe redirect flow (lib/phonepe, pg-sdk-node)
 orders/      route (create), [id]/cancel → lib/pricing, lib/stock
 returns/     route                        (one ReturnRequest per order; refund guard)
-reviews/, wishlist/, contact/, pincode/, products(+[id])
+reviews/, wishlist/, contact/, pincode/, products(+[id])   (paginated + compressed)
 webhooks/    razorpay                     (payment backstop, HMAC-verified)
              phonepe                      (payment backstop, SDK validateCallback)
 cron/        expire-orders               → lib/expiry (release stock on unpaid orders)
-admin/       products, categories, banners, coupons, orders(+[id],export), customers(+export),
-             returns(+[id]), reviews(+[id]), pages/[slug], variants/[id], settings, upload (Cloudinary + magic-byte check),
-             low-stock, activity, security/(setup|enable|disable|recovery)   (all requireAdmin / requireAdminAny)
+admin/       products, categories, banners, coupons, orders(+[id],export), customers(+[id],export),
+             returns(+[id]), reviews(+[id]), pages/[slug], variants/[id], settings, upload (Cloudinary + WebP + magic-byte check),
+             low-stock, activity, backup(+restore), users(+[id]), security/(setup|enable|disable|recovery)   (RBAC via adminRoute)
 invoice/[id]/pdf
 ```
-Guards: `lib/requireUser.ts`, `lib/requireAdmin.ts`, `lib/orderAccess.ts` (owner | admin | token). Params typing: `lib/api.ts` (Next 15 Promise params). Validation: `lib/schemas.ts` (zod) + `lib/sanitize.ts`. CAPTCHA: `lib/captcha.ts` + `components/TurnstileWidget.tsx` (dormant until `TURNSTILE_*` env keys are set).
+Guards: `lib/rbac.ts`, `lib/requireUser.ts`, `lib/requireAdmin.ts`, `lib/orderAccess.ts` (owner | staff w/ orders:read | token). Params & route wrapper: `lib/api.ts` (Next 15 Promise params, rate-limit, RBAC, auto Brotli/gzip via `lib/compress.ts`). Validation: `lib/schemas.ts` (zod) + `lib/sanitize.ts`. CAPTCHA: `lib/captcha.ts` + `components/TurnstileWidget.tsx` (dormant until `TURNSTILE_*` env keys are set).
 
 ---
 
@@ -138,7 +139,7 @@ erDiagram
   Category }o..o{ Product : "by name string"
 ```
 
-- **User** — role (customer/admin/guest/deleted), bcrypt password, `sessionVersion` (force-logout), TOTP 2FA (`totpSecret` encrypted, `recoveryCodes` hashed), `emailVerified`.
+- **User** — role (customer/admin/manager/support/editor/guest/deleted), Argon2id password (`lib/password.ts`, with lazy legacy bcrypt verification & auto-rehash on login), `sessionVersion` (force-logout), TOTP 2FA (`totpSecret` encrypted, `recoveryCodes` hashed), `emailVerified`.
 - **Product** — price in paise (Int), `images[]`, `category` (string → Category.name, not FK), `gstRate`/`hsnCode`; **Variant** (size/color/stock).
 - **Category** — unique name, `active` (inactive ⇒ products not for sale), `position`, `sizeChart`.
 - **Order** — status, `paymentMethod` (`online`/`cod`; both Razorpay & PhonePe are `online`), money fields in paise (subtotal/shipping/discount/codFee/total), `razorpayOrderId`/`razorpayPaymentId`, `phonepeMerchantOrderId` (unique, = order id)/`phonepeTransactionId`, shipping+GST state, tracking; `accessToken` (guest link), `invoiceNo` (autoincrement). **OrderItem** (snapshotted name/price/gst), **OrderEvent** (status history).
@@ -146,7 +147,7 @@ erDiagram
 - **Coupon** — type/value/minOrder/maxDiscount/usage + perUserLimit/usedCount.
 - **Banner** — imageUrl/title/subtitle/buttonText/linkUrl/position/active/starts-ends (drives BannerSlider).
 - **Review** (`@@unique([productId,userId])`, status pending/approved), **Wishlist** (`@@unique([userId,productId])`), **Page** (CMS slug), **Address**.
-- **Auth/infra:** PasswordReset, EmailVerification, RateLimit, AuditLog.
+- **Auth/infra:** PasswordReset, EmailVerification, RateLimit (Postgres fallback when Redis unconfigured), AuditLog.
 - **SiteSettings** — single row; **all branding is admin-editable**: siteName, tagline, logoUrl, primary/secondary/accent/background/surface/text/border colors, announcement, couriers, etc.
 
 ---
@@ -167,11 +168,11 @@ flowchart LR
   PP -.backstop.-> WH2[/api/webhooks/phonepe/]
   P1 --- ORD0
 ```
-The order is created first (status `pending`); the **gateway is chosen at the payment step**, not at order creation, so `paymentMethod` stays `online`/`cod` and pricing/expiry/COD logic is gateway-agnostic. `lib/pricing.ts` computes subtotal/coupon/shipping/COD/total and is imported by `checkout/quote`, `orders`, `pincode`. Razorpay: HMAC in `lib/crypto.ts`, client created lazily in `lib/razorpay.ts`, in-page modal. PhonePe: `lib/phonepe.ts` (lazy `pg-sdk-node` Standard Checkout v2, sandbox unless `PHONEPE_ENV=production`), redirect flow, `lib/orders.markOrderPaidPhonePe` mirrors `markOrderPaid`. Both gateways are dormant until their env keys are set. Unpaid orders expire via `api/cron/expire-orders` → `lib/expiry.ts` (releases stock).
+The order is created first (status `pending`); the **gateway is chosen at the payment step**, not at order creation, so `paymentMethod` stays `online`/`cod` and pricing/expiry/COD logic is gateway-agnostic. `lib/pricing.ts` computes subtotal/coupon/shipping/COD/total and is imported by `checkout/quote`, `orders`, `pincode`. Razorpay: HMAC in `lib/crypto.ts`, client created lazily in `lib/razorpay.ts`, in-page modal (public `keyId` supplied by `/api/payment/create-order` via server-side `RAZORPAY_KEY_ID`). PhonePe: `lib/phonepe.ts` (lazy `pg-sdk-node` Standard Checkout v2, sandbox unless `PHONEPE_ENV=production`), redirect flow, `lib/orders.markOrderPaidPhonePe` mirrors `markOrderPaid`. Both gateways are dormant until their env keys are set. Unpaid orders expire via `api/cron/expire-orders` → `lib/expiry.ts` (releases stock).
 
-**Auth / admin gate:** NextAuth credentials → optional 2FA (`lib/auth.ts`, `lib/totp.ts`). `middleware.ts` guards `/admin/**` (role=admin; if `ADMIN_REQUIRE_2FA=1`, non-2FA admins are forced to `/admin/security`) and locks down `/api/**` CORS/same-origin. Server pages re-check via `lib/requireAdmin.requireAdminPage` and routes via `lib/requireAdmin.requireAdmin`.
+**Auth / RBAC admin gate:** NextAuth credentials (RFC 9106 Argon2id via `lib/password.ts`, with explicit secure cookies `__Secure-next-auth.session-token` / `__Host-next-auth.csrf-token` on HTTPS) → optional 2FA (`lib/auth.ts`, `lib/totp.ts`). `middleware.ts` guards `/admin/**` for RBAC staff roles (`admin`/`manager`/`support`/`editor`; if `ADMIN_REQUIRE_2FA=1`, non-2FA staff are forced to `/admin/security`), checks section permissions via `requiredPermissionForAdminPath`, and locks down `/api/**` CORS/same-origin. Server pages re-check via `lib/requireAdmin.requireAdminPage(path, perm)` and routes via `adminRoute(..., { permission })` / `requireAdminAny(perm)`.
 
-**Returns/refunds:** `api/returns` creates one ReturnRequest/order; admin resolves in `api/admin/returns/[id]` (refund is full-order-total only). Cancelling a paid order restocks but does **not** auto-refund (admin nudged to refund manually in the payment gateway — Razorpay or PhonePe).
+**Returns/refunds:** `api/returns` creates one ReturnRequest/order; admin resolves in `api/admin/returns/[id]` (refund is full-order-total only). Cancelling a paid order restocks cleanly (batched PostgreSQL `UNNEST` update) but does **not** auto-refund (staff nudged to refund manually in the payment gateway — Razorpay or PhonePe).
 
 **Email transport:** `lib/mailer.ts` is provider-agnostic: `EMAIL_PROVIDER` (`brevo` default, or `zoho`) picks the Nodemailer transport; the other configured provider is an automatic fallback on send failure. Brevo = `SMTP_*`; Zoho = `ZOHO_SMTP_HOST`/`ZOHO_SMTP_PORT`/`ZOHO_EMAIL`/`ZOHO_APP_PASSWORD` (From forced to `ZOHO_EMAIL`). This is transport only — templates and triggers are unchanged.
 
@@ -182,16 +183,16 @@ The order is created first (status `pending`); the **gateway is chosen at the pa
 | File | Responsibility |
 |---|---|
 | `pricing.ts` | **Totals**: subtotal, coupon, shipping, COD fee, total. Rejects inactive-category lines. |
-| `catalog.ts` | Cross-request `unstable_cache` catalog/banner/review helpers + `revalidateCatalog`. |
+| `catalog.ts`, `redis.ts` | Cross-request `unstable_cache` + Redis cache (`UPSTASH_REDIS_REST_*` / `REDIS_URL`) with O(1) tag-version invalidation + `revalidateCatalog`. |
 | `prisma.ts` | Prisma client singleton. |
-| `auth.ts`, `totp.ts`, `crypto.ts` | NextAuth config + 2FA + secret encryption/HMAC. |
-| `requireUser.ts`, `requireAdmin.ts`, `orderAccess.ts` | Access guards (API + RSC admin pages). |
-| `schemas.ts`, `sanitize.ts`, `captcha.ts`, `api.ts`, `safeNext.ts` | zod validation, control-char/URL sanitization, Turnstile CAPTCHA, route-param typing, safe redirects. |
+| `password.ts`, `auth.ts`, `totp.ts`, `crypto.ts` | RFC 9106 Argon2id hashing + legacy bcrypt auto-rehash, NextAuth config + secure cookies + 2FA + secret encryption/HMAC. |
+| `rbac.ts`, `requireUser.ts`, `requireAdmin.ts`, `orderAccess.ts` | Granular RBAC matrix (`admin`/`manager`/`support`/`editor`/`customer`) + API/RSC access guards. |
+| `schemas.ts`, `sanitize.ts`, `captcha.ts`, `api.ts`, `compress.ts`, `safeNext.ts` | zod validation, control-char/URL sanitization, Turnstile CAPTCHA, `adminRoute` (RBAC + rate limit + Brotli/gzip compression), safe redirects. |
 | `razorpay.ts`, `phonepe.ts`, `pricing.ts`, `gst.ts`, `invoice.ts`, `invoicePdf.ts` | Payment gateways (Razorpay client; PhonePe `pg-sdk-node` client), GST (CGST/SGST/IGST), invoices/PDF. |
-| `img.ts`, `cloudinary.ts` | Cloudinary URLs (used by `Photo`) + secure Cloudinary client. |
+| `img.ts`, `cloudinary.ts` | Cloudinary URLs (`f_auto,q_auto` WebP/AVIF negotiation, used by `Photo`) + secure Cloudinary WebP upload client. |
 | `mailer.ts`, `verification.ts`, `token.ts`, `monitor.ts` | Email transport (Brevo/Zoho via `EMAIL_PROVIDER` + fallback; templates untouched), email-verification links, random tokens, error alerts. |
-| `settings.ts`, `pages.ts`, `couriers.ts`, `constants.ts`, `format.ts`, `csv.ts`, `customers.ts` | Cached settings/CMS with tag invalidation, courier tracking links, constants, IST dates, CSV export, customer aggregation. |
-| `stock.ts`, `expiry.ts`, `orders.ts`, `rateLimit.ts`, `hooks.ts`, `fetcher.ts` | Low-stock alerts, order expiry, order helpers, rate limiting; client `useForm`/`useAction`, `fetcher`. |
+| `settings.ts`, `pages.ts`, `couriers.ts`, `constants.ts`, `format.ts`, `csv.ts`, `customers.ts` | Cached settings/CMS with Redis + tag invalidation, courier tracking links, constants, IST dates, CSV export, DB-paginated customer aggregation. |
+| `stock.ts`, `expiry.ts`, `orders.ts`, `rateLimit.ts`, `hooks.ts`, `fetcher.ts` | Low-stock alerts, order expiry, batched order helpers, Redis-backed (+ Postgres fallback) rate limiting; client `useForm`/`useAction`/`useDebouncedValue`, `fetcher` (with `AbortSignal`). |
 
 ---
 
@@ -214,9 +215,14 @@ The order is created first (status `pending`); the **gateway is chosen at the pa
 - **Queue Counts & Daily Alerts**: [lib/adminAlerts.ts](lib/adminAlerts.ts) computes live sidebar badges (`alerts`, `toShip`, `returnsPending`, `reviewsPending`, `lowStock`) consumed by [app/admin/layout.tsx](app/admin/layout.tsx) and [components/admin/AdminNav.tsx](components/admin/AdminNav.tsx), and feeds the consolidated operations view at `/admin/alerts` ([app/admin/alerts/page.tsx](app/admin/alerts/page.tsx) + [components/admin/AlertQuickActions.tsx](components/admin/AlertQuickActions.tsx)).
 - **Enhanced Analytics**: [app/admin/page.tsx](app/admin/page.tsx) adds Today / 7d / 30d / All-time KPIs, period comparisons, order status pipeline, 7-day trend chart, and recent paid orders; [app/admin/sales/page.tsx](app/admin/sales/page.tsx) adds prior-period deltas, Online vs COD mix, repeat buyers, cancellation/return rates, top states, and coupon redemptions.
 - **Database Backup & Crash Recovery**:
-  - [lib/backup.ts](lib/backup.ts) defines `BACKUP_VERSION`, `backupPayloadSchema`, `getDatabaseCounts`, `createBackupPayload` (`"full"` | `"catalog"`), and transactional FK-safe `restoreBackupPayload` (`"merge"` | `"replace"` with PostgreSQL `"Order_invoiceNo_seq"` reset).
+  - [lib/backup.ts](lib/backup.ts) defines `BACKUP_VERSION`, `backupPayloadSchema`, `getDatabaseCounts`, `createBackupPayload` (`"full"` | `"catalog"`), and batched/transactional FK-safe `restoreBackupPayload` (`"merge"` | `"replace"` with parameterized PostgreSQL sequence resets).
   - Admin endpoints [app/api/admin/backup/route.ts](app/api/admin/backup/route.ts) (`GET` counts, `POST` password-verified export) and [app/api/admin/backup/restore/route.ts](app/api/admin/backup/restore/route.ts) (`POST` password + `"RESTORE"` verified transactional restore with cache revalidation), exposed in the UI at `/admin/backups` ([app/admin/backups/page.tsx](app/admin/backups/page.tsx) + [components/admin/BackupsClient.tsx](components/admin/BackupsClient.tsx)).
   - CLI recovery scripts [prisma/backup.ts](prisma/backup.ts) (`npm run db:backup`) and [prisma/restore.ts](prisma/restore.ts) (`npm run db:restore`), documented in [docs/BACKUP-RESTORE.md](docs/BACKUP-RESTORE.md).
+- **Performance & Security Hardening (FAST & SECURE)**:
+  - **Redis caching (`lib/redis.ts`) + Brotli (`lib/compress.ts`)**: `settings`, `catalog`, and `pages` read through Redis when configured (`UPSTASH_REDIS_REST_*` / `KV_REST_API_*` / `REDIS_URL`) with O(1) tag-version invalidation; `adminRoute` & large JSON endpoints negotiate `br`/`gzip` compression (`compressedOk`/`withCompression`).
+  - **Pagination & N+1 elimination**: Storefront (`products`, `wishlist`, `orders`) and APIs (`products`, `wishlist`, `reviews`, `admin/*`) enforce bounded page sizes + total metadata; order stock decrement/restock, product variant updates, and backup restore batch DB mutations via PostgreSQL `UNNEST` / parallel chunks, and customer spend/order sorting runs in DB SQL.
+  - **Images, WebP & Debounced Search**: Admin uploads convert to WebP client-side (`components/ui/fields.tsx`) and server-side on Cloudinary (`app/api/admin/upload/route.ts`); non-hero images default to `loading="lazy" decoding="async"`; storefront/admin searches debounce (`useDebouncedValue`, 350ms) with `AbortSignal` cancellation.
+  - **RBAC, Argon2id, Rate Limits & SQLi Safety**: All passwords hash with RFC 9106 Argon2id (`lib/password.ts`); rate limits (`lib/rateLimit.ts`) use Redis with Postgres fallback across auth, webhooks, exports, and admin routes; Razorpay public key loads from server `RAZORPAY_KEY_ID`; `$executeRawUnsafe`/`$queryRawUnsafe` eliminated; RBAC team role assignment lives at `/admin/users` + `/api/admin/users/**`.
 - **Instant Navigation & Anti-Double-Click Guards**:
   - [components/NavigationFeedback.tsx](components/NavigationFeedback.tsx) (mounted inside [app/providers.tsx](app/providers.tsx)) renders a top route-progress indicator on internal `<Link>` clicks and programmatic `startNavigationFeedback(...)` calls, dims clicked links via `data-navigating="true"`, and blocks duplicate clicks to the same destination until navigation completes.
   - Layout-matched `loading.tsx` skeletons live in [app/(store)/loading.tsx](app/(store)/loading.tsx), [app/(store)/products/loading.tsx](app/(store)/products/loading.tsx), [app/(store)/products/[id]/loading.tsx](app/(store)/products/[id]/loading.tsx), [app/(store)/orders/loading.tsx](app/(store)/orders/loading.tsx), [app/(store)/wishlist/loading.tsx](app/(store)/wishlist/loading.tsx), [app/(store)/account/loading.tsx](app/(store)/account/loading.tsx), and [app/admin/loading.tsx](app/admin/loading.tsx), plus filter pending states in [components/ProductsFilterForm.tsx](components/ProductsFilterForm.tsx).

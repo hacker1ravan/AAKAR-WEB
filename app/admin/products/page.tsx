@@ -1,11 +1,10 @@
 "use client";
 import { FormMessage } from "@/components/ui/fields";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/fetcher";
-import { useAction } from "@/lib/hooks";
-import { inr } from "@/lib/format";
+import { useAction, useDebouncedValue } from "@/lib/hooks";
 import { DataTable } from "@/components/admin/DataTable";
 import { cld } from "@/lib/img";
 
@@ -48,25 +47,40 @@ export default function AdminProducts() {
   const [data, setData] = useState<{ products: any[]; total: number; page: number; pages: number } | null>(null);
   const [cats, setCats] = useState<any[]>([]);
   const [q, setQ] = useState("");
+  const debouncedQ = useDebouncedValue(q, 350);
   const [cat, setCat] = useState("");
   const [hiddenOnly, setHiddenOnly] = useState(false);
   const [page, setPage] = useState(1);
   const [err, setErr] = useState("");
   const { run, loading, msg, status } = useAction();
+  const abortRef = useRef<AbortController | null>(null);
+  const didMount = useRef(false);
 
   const load = (p = page, f = { q, cat, hiddenOnly }) => {
+    abortRef.current?.abort();
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
     const params = new URLSearchParams({ page: String(p) });
     if (f.q.trim()) params.set("q", f.q.trim());
     if (f.cat) params.set("category", f.cat);
     if (f.hiddenOnly) params.set("hidden", "1");
-    return api(`/api/admin/products?${params}`).then((d) => { setData(d); setPage(d.page); setErr(""); }).catch((e) => setErr(e.message));
+    return api(`/api/admin/products?${params}`, "GET", undefined, { signal: ctrl.signal })
+      .then((d) => { setData(d); setPage(d.page); setErr(""); })
+      .catch((e) => { if (e?.name !== "AbortError") setErr(e.message); });
   };
+
   useEffect(() => {
-    api("/api/admin/categories").then(setCats);
+    api("/api/admin/categories?all=1").then((d) => setCats(d.categories ?? [])).catch(() => {});
     const c = new URLSearchParams(window.location.search).get("category") ?? "";
     if (c) setCat(c);
     load(1, { q: "", cat: c, hiddenOnly: false });
+    return () => abortRef.current?.abort();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!didMount.current) { didMount.current = true; return; }
+    load(1, { q: debouncedQ, cat, hiddenOnly });
+  }, [debouncedQ]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const patch = (p: any, body: object, okMsg: string) =>
     run(async () => { await api(`/api/products/${p.id}`, "PATCH", body); await load(); }, okMsg);
@@ -79,7 +93,7 @@ export default function AdminProducts() {
       </div>
 
       <form className="flex gap-2 flex-wrap text-sm" onSubmit={(e) => { e.preventDefault(); load(1); }}>
-        <input className="input max-w-48" placeholder="Search name" aria-label="Search name" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input type="search" className="input max-w-48" placeholder="Search name" aria-label="Search name" value={q} onChange={(e) => setQ(e.target.value)} />
         <select className="input max-w-48" aria-label="Category" value={cat}
           onChange={(e) => { setCat(e.target.value); load(1, { q, cat: e.target.value, hiddenOnly }); }}>
           <option value="">All categories</option>
@@ -97,7 +111,7 @@ export default function AdminProducts() {
       <DataTable
         rows={data?.products ?? []}
         cols={[
-          { header: "", render: (p) => <img src={cld(p.images[0], 96)} alt="" className="h-12 w-10 object-cover rounded" /> },
+          { header: "", render: (p) => <img src={cld(p.images[0], 96)} alt="" loading="lazy" decoding="async" className="h-12 w-10 object-cover rounded" /> },
           { header: "Name", render: (p) => <span className={p.active ? "" : "opacity-50"}>{p.name}{!p.active && " (hidden)"}</span> },
           { header: "Category", render: (p) => p.category },
           { header: "Price / MRP in ₹ (edit and Save)", render: (p) => <QuickPrice key={p.id + p.price + p.comparePrice} p={p} onSaved={load} /> },

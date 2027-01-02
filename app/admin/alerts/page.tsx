@@ -14,7 +14,7 @@ export const dynamic = "force-dynamic";
 export const metadata = { title: "Daily Alerts" };
 
 export default async function AdminAlertsPage() {
-  await requireAdminPage("/admin/alerts");
+  await requireAdminPage("/admin/alerts", "dashboard:view");
   const {
     settings,
     counts,

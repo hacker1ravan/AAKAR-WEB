@@ -37,7 +37,7 @@ export default async function Invoice({
     <main className="max-w-3xl mx-auto p-6 text-sm space-y-4 bg-white text-black">
       <div className="flex justify-between gap-4">
         <div>
-          {s.logoUrl && <img src={cld(s.logoUrl, 400)} alt="" className="h-10 w-auto mb-1" />}
+          {s.logoUrl && <img src={cld(s.logoUrl, 400)} alt="" decoding="async" className="h-10 w-auto mb-1" />}
           <h1 className="text-xl font-bold">{s.siteName}</h1>
           {s.address && <p className="whitespace-pre-line">{s.address}</p>}
           {s.contactPhone && <p>{s.contactPhone}</p>}

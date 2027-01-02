@@ -56,32 +56,41 @@ export default async function Products({ searchParams }: { searchParams: Promise
     sp.sort === "price_asc" ? { price: "asc" } : sp.sort === "price_desc" ? { price: "desc" } : { createdAt: "desc" };
 
   const requestedPage = Math.max(1, Math.floor(Number(sp.page)) || 1);
-  const [total, initialProducts] = await Promise.all([
-    prisma.product.count({ where }),
-    prisma.product.findMany({
+  let total: number;
+  let page: number;
+  let pages: number;
+  let products: Awaited<ReturnType<typeof prisma.product.findMany>>;
+
+  if (requestedPage === 1) {
+    const [t, rows] = await Promise.all([
+      prisma.product.count({ where }),
+      prisma.product.findMany({
+        where,
+        orderBy: [orderBy, { id: "asc" }],
+        include: { variants: { select: { id: true, stock: true } } },
+        take: PAGE_SIZE,
+      }),
+    ]);
+    total = t;
+    pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+    page = 1;
+    products = rows;
+  } else {
+    total = await prisma.product.count({ where });
+    pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+    page = Math.min(requestedPage, pages);
+    products = await prisma.product.findMany({
       where,
       orderBy: [orderBy, { id: "asc" }],
       include: { variants: { select: { id: true, stock: true } } },
-      skip: (requestedPage - 1) * PAGE_SIZE,
+      skip: (page - 1) * PAGE_SIZE,
       take: PAGE_SIZE,
-    }),
-  ]);
-  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
-  const page = Math.min(requestedPage, pages);
-  const products =
-    page === requestedPage
-      ? initialProducts
-      : await prisma.product.findMany({
-          where,
-          orderBy: [orderBy, { id: "asc" }],
-          include: { variants: { select: { id: true, stock: true } } },
-          skip: (page - 1) * PAGE_SIZE,
-          take: PAGE_SIZE,
-        });
+    });
+  }
 
   return (
     <main className="max-w-6xl mx-auto p-4">
-      <ProductsFilterForm key={JSON.stringify(sp)} initial={sp} categories={activeCats} sizes={SIZES} />
+      <ProductsFilterForm initial={sp} categories={activeCats} sizes={SIZES} />
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         {products.map((p, idx) => <ProductCard key={p.id} p={p} priority={idx < 4} />)}
       </div>

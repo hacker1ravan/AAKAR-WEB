@@ -9,11 +9,11 @@ export const PUT = adminRoute(async (_, { params, body }) => {
   revalidateCatalog({ banners: true });
   revalidatePath("/");
   return ok(b);
-}, bannerSchema);
+}, { schema: bannerSchema, permission: "banners:write" });
 
 export const DELETE = adminRoute(async (_, { params }) => {
   await prisma.banner.delete({ where: { id: params.id } });
   revalidateCatalog({ banners: true });
   revalidatePath("/");
   return ok();
-});
+}, { permission: "banners:write" });

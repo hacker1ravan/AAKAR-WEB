@@ -1,4 +1,3 @@
-import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireAdminAny } from "@/lib/requireAdmin";
@@ -7,10 +6,11 @@ import { audit } from "@/lib/audit";
 import { decrypt } from "@/lib/crypto";
 import { verifyTotp, hashRecovery } from "@/lib/totp";
 import { ok, fail } from "@/lib/api";
+import { verifyPassword } from "@/lib/password";
 
 // Turning two-factor off needs the password and a current code (or a backup code). Everyone is logged out after.
 export async function POST(req: Request) {
-  const s = await requireAdminAny();
+  const s = await requireAdminAny("security:manage");
   if (!s) return fail("Forbidden", 403);
   const me = s.user as any;
   const ip = clientIp(req);
@@ -20,7 +20,7 @@ export async function POST(req: Request) {
 
   const u = await prisma.user.findUnique({ where: { id: me.id } });
   if (!u?.totpEnabled || !u.totpSecret) return fail("Two-factor login is not on.", 409);
-  if (!(await bcrypt.compare(p.data.password, u.password))) {
+  if (!(await verifyPassword(p.data.password, u.password))) {
     await audit({ actor: me, action: "two-factor disable failed (wrong password)", ip });
     return fail("Your password is not correct");
   }

@@ -9,5 +9,5 @@ export const PUT = adminRoute(
     revalidateCatalog({ products: true, productIds: [updated.productId] });
     return ok(updated);
   },
-  z.object({ stock: z.number().int().min(0).max(100000) })
+  { schema: z.object({ stock: z.number().int().min(0).max(100000) }), permission: "products:write" }
 );

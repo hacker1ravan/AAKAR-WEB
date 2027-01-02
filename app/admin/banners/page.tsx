@@ -13,12 +13,19 @@ const empty = {
 const ist = (d: string) => new Date(d).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
 
 export default function AdminBanners() {
-  const [rows, setRows] = useState<any[]>([]);
+  const [data, setData] = useState<{ banners: any[]; total: number; page: number; pages: number }>({
+    banners: [], total: 0, page: 1, pages: 1,
+  });
+  const [page, setPage] = useState(1);
   const [editId, setEditId] = useState<string | null>(null);
   const { values: v, setValues, field } = useForm(empty);
   const { run, loading, msg, status: formStatus } = useAction();
-  const load = () => api("/api/admin/banners").then(setRows);
-  useEffect(() => { load(); }, []);
+  const load = (p = page) =>
+    api(`/api/admin/banners?page=${p}`).then((d) => {
+      setData(d);
+      setPage(d.page);
+    });
+  useEffect(() => { load(1); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const reset = () => { setEditId(null); setValues(empty); };
 
   const submit = (e: React.FormEvent) => {
@@ -72,9 +79,9 @@ export default function AdminBanners() {
       </form>
 
       <DataTable
-        rows={rows}
+        rows={data.banners}
         cols={[
-          { header: "", render: (b) => <img src={cld(b.imageUrl, 200)} alt="" className="h-12 w-24 object-cover rounded" /> },
+          { header: "", render: (b) => <img src={cld(b.imageUrl, 200)} alt="" loading="lazy" decoding="async" className="h-12 w-24 object-cover rounded" /> },
           { header: "Title", render: (b) => b.title || "-" },
           { header: "Link", render: (b) => b.linkUrl || "-" },
           { header: "Order", render: (b) => b.position },
@@ -98,6 +105,14 @@ export default function AdminBanners() {
           </>
         )}
       />
+
+      {data.pages > 1 && (
+        <div className="flex items-center gap-4 text-sm">
+          <button className="btn btn-outline btn-sm" disabled={page <= 1} onClick={() => load(page - 1)}>Previous</button>
+          <span className="text-[var(--ink-soft)]">Page {data.page} of {data.pages}</span>
+          <button className="btn btn-outline btn-sm" disabled={page >= data.pages} onClick={() => load(page + 1)}>Next</button>
+        </div>
+      )}
     </div>
   );
 }

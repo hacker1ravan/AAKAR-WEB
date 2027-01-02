@@ -29,4 +29,4 @@ export const GET = adminRoute(async (req) => {
     take: PAGE_SIZE,
   });
   return ok({ products, total, page, pages });
-});
+}, { permission: "products:read" });

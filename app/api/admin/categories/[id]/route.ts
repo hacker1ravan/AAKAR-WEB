@@ -16,7 +16,7 @@ export const PUT = adminRoute(async (_, { params, body }) => {
   ]);
   revalidateCatalog({ categories: true, products: true });
   return ok(cat);
-}, categorySchema);
+}, { schema: categorySchema, permission: "categories:write" });
 
 export const DELETE = adminRoute(async (req, { params }) => {
   const moveTo = new URL(req.url).searchParams.get("moveTo");
@@ -42,4 +42,4 @@ export const DELETE = adminRoute(async (req, { params }) => {
   if (res.status !== 200) return fail(res.error, res.status);
   revalidateCatalog({ categories: true, products: true });
   return ok();
-});
+}, { permission: "categories:write" });

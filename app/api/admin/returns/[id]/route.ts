@@ -103,4 +103,4 @@ export const PUT = adminRoute(async (_, { params, body }) => {
     console.error("Return email failed", e);
   }
   return ok(updated);
-}, schema);
+}, { schema, permission: "returns:resolve" });

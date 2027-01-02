@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getToken } from "next-auth/jwt";
+import { canAccessAdminPanel, hasPermission, requiredPermissionForAdminPath } from "@/lib/rbac";
 
 function allowedOrigins(req: NextRequest): Set<string> {
   const allowed = new Set<string>([req.nextUrl.origin]);
@@ -79,9 +80,14 @@ export async function middleware(req: NextRequest) {
     return res;
   }
 
-  // Pages under /admin require an authenticated admin JWT (and 2FA if ADMIN_REQUIRE_2FA=1).
+  // Pages under /admin require an authenticated staff JWT with route RBAC permission (and 2FA if ADMIN_REQUIRE_2FA=1).
   if (pathname === "/admin" || pathname.startsWith("/admin/")) {
-    const token = await getToken({ req, secret: process.env.NEXTAUTH_SECRET });
+    const token = await getToken({
+      req,
+      secret: process.env.NEXTAUTH_SECRET,
+      secureCookie: enforceHttps,
+      cookieName: enforceHttps ? "__Secure-next-auth.session-token" : "next-auth.session-token",
+    });
     if (!token) {
       const loginUrl = new URL("/login", req.url);
       loginUrl.searchParams.set("next", pathname + search);
@@ -90,7 +96,8 @@ export async function middleware(req: NextRequest) {
       res.headers.set("Cache-Control", "private, no-store, max-age=0");
       return res;
     }
-    if (token.role !== "admin") {
+    const role = typeof token.role === "string" ? token.role : "";
+    if (!canAccessAdminPanel(role)) {
       const res = NextResponse.redirect(new URL("/", req.url));
       res.headers.set("X-Robots-Tag", "noindex, nofollow, noarchive");
       res.headers.set("Cache-Control", "private, no-store, max-age=0");
@@ -103,6 +110,13 @@ export async function middleware(req: NextRequest) {
       !pathname.startsWith("/admin/security/")
     ) {
       const res = NextResponse.redirect(new URL("/admin/security", req.url));
+      res.headers.set("X-Robots-Tag", "noindex, nofollow, noarchive");
+      res.headers.set("Cache-Control", "private, no-store, max-age=0");
+      return res;
+    }
+    const needed = requiredPermissionForAdminPath(pathname);
+    if (needed && !hasPermission(role, needed)) {
+      const res = NextResponse.redirect(new URL("/admin", req.url));
       res.headers.set("X-Robots-Tag", "noindex, nofollow, noarchive");
       res.headers.set("Cache-Control", "private, no-store, max-age=0");
       return res;

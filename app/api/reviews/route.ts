@@ -21,17 +21,19 @@ export async function POST(req: Request) {
   if (!p.success) return fail("Write at least a few words and pick a rating");
 
   // only customers who received this product can review it
-  const variants = await prisma.variant.findMany({ where: { productId: p.data.productId }, select: { id: true } });
+  const [variants, prod, u] = await Promise.all([
+    prisma.variant.findMany({ where: { productId: p.data.productId }, select: { id: true } }),
+    prisma.product.findUnique({ where: { id: p.data.productId }, select: { id: true } }),
+    prisma.user.findUnique({ where: { id: user.id }, select: { name: true } }),
+  ]);
+  if (!prod) return fail("Product not found", 404);
+
   const bought = await prisma.order.findFirst({
     where: { userId: user.id, status: "delivered", items: { some: { OR: [{ productId: p.data.productId }, { variantId: { in: variants.map((v) => v.id) } }] } } },
     select: { id: true },
   });
   if (!bought) return fail("Only customers who received this product can review it", 403);
 
-  const prod = await prisma.product.findUnique({ where: { id: p.data.productId }, select: { id: true } });
-  if (!prod) return fail("Product not found", 404);
-
-  const u = await prisma.user.findUnique({ where: { id: user.id }, select: { name: true } });
   const userName = u?.name?.trim().split(/\s+/)[0] || "Customer";
 
   const r = await prisma.review.upsert({

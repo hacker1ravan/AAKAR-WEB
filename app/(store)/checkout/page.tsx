@@ -184,7 +184,7 @@ export default function Checkout() {
       const rp = await api("/api/payment/create-order", "POST", { orderId, accessToken: token });
       await new Promise<void>((resolve, reject) => {
         const checkout = new window.Razorpay({
-          key: process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID,
+          key: rp.keyId || process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID,
           amount: rp.amount,
           currency: "INR",
           order_id: rp.razorpayOrderId,

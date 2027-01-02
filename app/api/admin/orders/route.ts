@@ -47,4 +47,4 @@ export const GET = adminRoute(async (req) => {
     take: PAGE_SIZE,
   });
   return ok({ orders, total, page, pages, couriers: parseCouriers(s.couriers).map((c) => c.name) });
-});
+}, { permission: "orders:read" });
