@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { api } from "@/lib/fetcher";
 import { useForm, useAction } from "@/lib/hooks";
 import { FormMessage, TextField, SubmitButton } from "@/components/ui/fields";
+import { startNavigationFeedback } from "@/components/NavigationFeedback";
 
 export default function ResetForm({ token }: { token: string }) {
   const router = useRouter();
@@ -27,6 +28,7 @@ export default function ResetForm({ token }: { token: string }) {
           run(async () => {
             if (values.password !== values.confirm) throw new Error("Passwords do not match");
             await api("/api/auth/reset-password", "POST", { token, password: values.password });
+            startNavigationFeedback("/login");
             router.push("/login");
           }, "Password changed!");
         }}

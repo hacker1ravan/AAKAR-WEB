@@ -7,7 +7,7 @@ export type CartItem = {
   size: string; color: string; price: number; qty: number; max: number;
 };
 type Ctx = {
-  items: CartItem[]; ready: boolean; count: number; total: number;
+  items: CartItem[]; ready: boolean; validating: boolean; count: number; total: number;
   add: (i: Omit<CartItem, "qty">, qty?: number) => void;
   setQty: (id: string, q: number) => void;
   remove: (id: string) => void;
@@ -20,6 +20,7 @@ export const useCart = () => useContext(Cart);
 export function CartProvider({ children }: { children: React.ReactNode }) {
   const [items, setItems] = useState<CartItem[]>([]);
   const [ready, setReady] = useState(false);
+  const [validating, setValidating] = useState(false);
 
   useEffect(() => {
     let stored: CartItem[] = [];
@@ -46,6 +47,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     // the cart reflects current price/availability. Charged totals are re-priced at checkout
     // regardless, so this is only to keep what the customer sees accurate.
     let live = true;
+    setValidating(true);
     const asked = new Set(stored.map((i) => i.variantId));
     api<{ items: { variantId: string; name: string; image: string; size: string; color: string; price: number; stock: number }[] }>(
       "/api/cart/validate", "POST", { variantIds: stored.map((i) => i.variantId) }
@@ -66,7 +68,10 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
             .filter((i): i is CartItem => i !== null)
         );
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (live) setValidating(false);
+      });
     return () => { live = false; };
   }, []);
   useEffect(() => {
@@ -85,7 +90,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <Cart.Provider value={{
-      items, ready, add, setQty, remove, clear: () => setItems([]),
+      items, ready, validating, add, setQty, remove, clear: () => setItems([]),
       count: items.reduce((n, i) => n + i.qty, 0),
       total: items.reduce((n, i) => n + i.qty * i.price, 0),
     }}>

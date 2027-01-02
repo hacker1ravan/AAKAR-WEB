@@ -1,10 +1,11 @@
 "use client";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { signIn } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { api } from "@/lib/fetcher";
 import { FormMessage } from "@/components/ui/fields";
+import { startNavigationFeedback } from "@/components/NavigationFeedback";
 import TurnstileWidget, { captchaConfigured } from "@/components/TurnstileWidget";
 
 export default function LoginForm({ next, verified }: { next: string; verified: boolean }) {
@@ -19,13 +20,17 @@ export default function LoginForm({ next, verified }: { next: string; verified: 
   const [notVerified, setNotVerified] = useState(false);
   const [info, setInfo] = useState(verified ? "Your email is confirmed. You can log in now." : "");
   const [loading, setLoading] = useState(false);
+  const [resending, setResending] = useState(false);
+  const submitLock = useRef(false);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (submitLock.current) return;
     if (!needCode && captchaConfigured && !captchaToken) {
       setError("Please complete the verification check.");
       return;
     }
+    submitLock.current = true;
     setLoading(true);
     setError("");
     setInfo("");
@@ -43,6 +48,7 @@ export default function LoginForm({ next, verified }: { next: string; verified: 
       setError("Could not reach the server. Please try again.");
       return;
     } finally {
+      submitLock.current = false;
       if (!needCode) setResetKey((k) => k + 1);
       setLoading(false);
     }
@@ -57,11 +63,14 @@ export default function LoginForm({ next, verified }: { next: string; verified: 
     if (res?.error === "TWO_FACTOR_INVALID") return setError("That code is not correct. Try the newest code, or a backup code.");
     if (res?.error)
       return setError(res.error === "CredentialsSignin" ? "Invalid email or password" : res.error);
+    startNavigationFeedback(next);
     router.push(next);
     router.refresh();
   }
 
   async function resend() {
+    if (resending) return;
+    setResending(true);
     try {
       await api("/api/auth/resend-verification", "POST", { email });
       setInfo("If this email needs confirming, we have sent a new link. Check your inbox and spam folder.");
@@ -69,6 +78,8 @@ export default function LoginForm({ next, verified }: { next: string; verified: 
       setNotVerified(false);
     } catch (e: any) {
       setError(e.message);
+    } finally {
+      setResending(false);
     }
   }
 
@@ -79,7 +90,9 @@ export default function LoginForm({ next, verified }: { next: string; verified: 
         <FormMessage msg={info} status="ok" />
         <FormMessage msg={error} status="error" />
         {notVerified && (
-          <button type="button" className="btn btn-link btn-sm" onClick={resend}>Send the confirmation email again</button>
+          <button type="button" disabled={resending} className="btn btn-link btn-sm" onClick={resend}>
+            {resending ? "Sending..." : "Send the confirmation email again"}
+          </button>
         )}
         <label className="block text-sm font-medium text-[var(--ink)]">
           Email

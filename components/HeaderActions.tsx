@@ -1,4 +1,5 @@
 "use client";
+import { useRef, useState } from "react";
 import Link from "next/link";
 import { signOut, useSession } from "next-auth/react";
 import { useCart } from "./CartProvider";
@@ -44,7 +45,17 @@ const LogIn = () => (
 export default function HeaderActions() {
   const { data } = useSession();
   const { count } = useCart();
+  const [signingOut, setSigningOut] = useState(false);
+  const lockRef = useRef(false);
   const user = data?.user as any;
+
+  function handleLogout() {
+    if (lockRef.current) return;
+    lockRef.current = true;
+    setSigningOut(true);
+    signOut({ callbackUrl: "/" });
+  }
+
   return (
     <>
       <Link href="/cart" className={action} aria-label={`Cart, ${count} item${count === 1 ? "" : "s"}`}>
@@ -64,8 +75,8 @@ export default function HeaderActions() {
           <Link href="/orders" className={action}><Box /><span>Orders</span></Link>
           <Link href="/account" className={action}><User /><span>Account</span></Link>
           {user.role === "admin" && <Link href="/admin" className={action}><Shield /><span>Admin</span></Link>}
-          <button onClick={() => signOut({ callbackUrl: "/" })} className={`${action} cursor-pointer`}>
-            <LogOut /><span>Logout</span>
+          <button type="button" disabled={signingOut} onClick={handleLogout} className={`${action} cursor-pointer disabled:opacity-50 disabled:cursor-wait`}>
+            <LogOut /><span>{signingOut ? "Signing out..." : "Logout"}</span>
           </button>
         </>
       ) : (

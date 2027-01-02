@@ -68,7 +68,7 @@ export default function AdminCategories() {
         ]}
         actions={(c) => (
           <>
-            <button className="btn btn-link btn-sm" onClick={() => {
+            <button className="btn btn-link btn-sm" disabled={loading} onClick={() => {
               setEditId(c.id);
               setValues({
                 name: c.name, imageUrl: c.imageUrl, position: String(c.position),
@@ -76,7 +76,7 @@ export default function AdminCategories() {
               });
               window.scrollTo({ top: 0, behavior: "smooth" });
             }}>Edit</button>
-            <button className="btn btn-danger btn-sm" onClick={() => {
+            <button className="btn btn-danger btn-sm" disabled={loading} onClick={() => {
               if (!confirm(`Delete "${c.name}"?`)) return;
               run(async () => {
                 try {

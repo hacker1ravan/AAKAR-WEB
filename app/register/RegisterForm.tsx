@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Link from "next/link";
 import { api } from "@/lib/fetcher";
 import { FormMessage } from "@/components/ui/fields";
@@ -13,13 +13,17 @@ export default function RegisterForm({ initialEmail }: { initialEmail: string })
   const [sent, setSent] = useState(false);
   const [note, setNote] = useState("");
   const [loading, setLoading] = useState(false);
+  const [resending, setResending] = useState(false);
+  const submitLock = useRef(false);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (submitLock.current) return;
     if (captchaConfigured && !captchaToken) {
       setError("Please complete the verification check.");
       return;
     }
+    submitLock.current = true;
     setLoading(true);
     setError("");
     try {
@@ -28,17 +32,22 @@ export default function RegisterForm({ initialEmail }: { initialEmail: string })
     } catch (err: any) {
       setError(err.message || "Something went wrong");
     } finally {
+      submitLock.current = false;
       setResetKey((k) => k + 1);
       setLoading(false);
     }
   }
 
   async function resend() {
+    if (resending) return;
+    setResending(true);
     try {
       await api("/api/auth/resend-verification", "POST", { email: form.email });
       setNote("Sent again. It can take a minute to arrive.");
     } catch (err: any) {
       setNote(err.message);
+    } finally {
+      setResending(false);
     }
   }
 
@@ -52,7 +61,9 @@ export default function RegisterForm({ initialEmail }: { initialEmail: string })
             Look in your spam folder if you do not see it.
           </p>
           <FormMessage msg={note} />
-          <button type="button" className="btn btn-link btn-sm" onClick={resend}>Send the email again</button>
+          <button type="button" disabled={resending} className="btn btn-link btn-sm" onClick={resend}>
+            {resending ? "Sending..." : "Send the email again"}
+          </button>
           <p className="text-sm"><Link href="/login" className="underline">Go to login</Link></p>
         </div>
       </main>

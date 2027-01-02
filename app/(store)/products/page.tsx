@@ -1,8 +1,8 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getCategoriesCached } from "@/lib/catalog";
-import Link from "next/link";
 import ProductCard from "@/components/ProductCard";
+import ProductsFilterForm from "@/components/ProductsFilterForm";
 import { ButtonLink } from "@/components/ui/Button";
 
 type SP = Record<string, string | undefined>;
@@ -14,7 +14,6 @@ const paise = (x?: string) => {
   if (!Number.isFinite(n) || n < 0) return undefined;
   return Math.min(Math.round(n * 100), 2_000_000_000);
 };
-const box = "input";
 const PAGE_SIZE = 12;
 
 export const metadata = { title: "Shop" };
@@ -82,29 +81,7 @@ export default async function Products({ searchParams }: { searchParams: Promise
 
   return (
     <main className="max-w-6xl mx-auto p-4">
-      <form className="grid grid-cols-2 md:grid-cols-8 gap-2 mb-6 text-sm">
-        <input name="q" defaultValue={sp.q} placeholder="Search" aria-label="Search" className={`${box} col-span-2`} />
-        <select name="category" defaultValue={sp.category ?? ""} aria-label="Category" className={box}>
-          <option value="">All categories</option>
-          {activeCats.map((c) => <option key={c.id}>{c.name}</option>)}
-        </select>
-        <select name="size" defaultValue={sp.size ?? ""} aria-label="Size" className={box}>
-          <option value="">Any size</option>
-          {SIZES.map((s) => <option key={s}>{s}</option>)}
-        </select>
-        <input name="color" defaultValue={sp.color} placeholder="Colour" aria-label="Colour" className={box} />
-        <input name="min" type="number" defaultValue={sp.min} placeholder="Min ₹" aria-label="Minimum price" className={box} />
-        <input name="max" type="number" defaultValue={sp.max} placeholder="Max ₹" aria-label="Maximum price" className={box} />
-        <select name="sort" defaultValue={sp.sort ?? ""} aria-label="Sort" className={box}>
-          <option value="">Newest</option>
-          <option value="price_asc">Price: low to high</option>
-          <option value="price_desc">Price: high to low</option>
-        </select>
-        <label className="col-span-2 flex items-center gap-2">
-          <input type="checkbox" name="sale" value="1" defaultChecked={!!sp.sale} /> On sale only
-        </label>
-        <button className="btn btn-dark col-span-2 md:col-span-8">Apply filters</button>
-      </form>
+      <ProductsFilterForm key={JSON.stringify(sp)} initial={sp} categories={activeCats} sizes={SIZES} />
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         {products.map((p, idx) => <ProductCard key={p.id} p={p} priority={idx < 4} />)}
       </div>

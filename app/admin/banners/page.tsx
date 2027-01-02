@@ -82,7 +82,7 @@ export default function AdminBanners() {
         ]}
         actions={(b) => (
           <>
-            <button className="btn btn-link btn-sm" onClick={() => {
+            <button className="btn btn-link btn-sm" disabled={loading} onClick={() => {
               setEditId(b.id);
               setValues({
                 imageUrl: b.imageUrl, title: b.title, subtitle: b.subtitle, buttonText: b.buttonText,
@@ -91,7 +91,7 @@ export default function AdminBanners() {
               });
               window.scrollTo({ top: 0, behavior: "smooth" });
             }}>Edit</button>
-            <button className="btn btn-danger btn-sm" onClick={() => {
+            <button className="btn btn-danger btn-sm" disabled={loading} onClick={() => {
               if (confirm("Delete this banner?"))
                 run(async () => { await api(`/api/admin/banners/${b.id}`, "DELETE"); await load(); }, "Deleted");
             }}>Delete</button>

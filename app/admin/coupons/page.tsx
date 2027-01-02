@@ -85,7 +85,7 @@ export default function AdminCoupons() {
         ]}
         actions={(c) => (
           <>
-            <button className="btn btn-link btn-sm" onClick={() => {
+            <button className="btn btn-link btn-sm" disabled={loading} onClick={() => {
               setEditId(c.id);
               setValues({
                 code: c.code, type: c.type,
@@ -97,7 +97,7 @@ export default function AdminCoupons() {
               });
               window.scrollTo({ top: 0, behavior: "smooth" });
             }}>Edit</button>
-            <button className="btn btn-danger btn-sm" onClick={() => {
+            <button className="btn btn-danger btn-sm" disabled={loading} onClick={() => {
               if (confirm(`Delete coupon ${c.code}?`))
                 run(async () => { await api(`/api/admin/coupons/${c.id}`, "DELETE"); await load(); }, "Deleted");
             }}>Delete</button>

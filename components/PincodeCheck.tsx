@@ -1,14 +1,17 @@
 "use client";
 import { FormMessage } from "@/components/ui/fields";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { api } from "@/lib/fetcher";
 
 export default function PincodeCheck() {
   const [pin, setPin] = useState("");
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
+  const inFlight = useRef(false);
 
   async function check() {
+    if (inFlight.current || pin.length !== 6) return;
+    inFlight.current = true;
     setBusy(true);
     try {
       const r = await api(`/api/pincode?pin=${pin}`);
@@ -16,7 +19,10 @@ export default function PincodeCheck() {
         ? `Delivery available${r.codAllowed ? " · Cash on Delivery available" : ""}`
         : "Sorry, we do not deliver here yet");
     } catch (e: any) { setMsg(e.message); }
-    setBusy(false);
+    finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
   }
 
   return (
@@ -25,7 +31,7 @@ export default function PincodeCheck() {
         <input inputMode="numeric" maxLength={6} placeholder="Pincode" aria-label="Pincode" className="input w-36"
           value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))} />
         <button type="button" disabled={busy || pin.length !== 6} className="btn btn-outline" onClick={check}>
-          Check delivery
+          {busy ? "Checking..." : "Check delivery"}
         </button>
       </div>
       <FormMessage msg={msg} />

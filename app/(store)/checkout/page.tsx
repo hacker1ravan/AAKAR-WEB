@@ -10,6 +10,7 @@ import { api } from "@/lib/fetcher";
 import { inr } from "@/lib/format";
 import { useForm, useAction } from "@/lib/hooks";
 import { FormMessage, Section, TextField, CheckField, SubmitButton } from "@/components/ui/fields";
+import { startNavigationFeedback } from "@/components/NavigationFeedback";
 import TurnstileWidget, { captchaConfigured } from "@/components/TurnstileWidget";
 
 declare global { interface Window { Razorpay: any } }
@@ -42,6 +43,7 @@ export default function Checkout() {
   const [gateway, setGateway] = useState<"razorpay" | "phonepe">("razorpay");
   const [quote, setQuote] = useState<any>(null);
   const [quoteErr, setQuoteErr] = useState("");
+  const [quoting, setQuoting] = useState(false);
 
   const itemsKey = JSON.stringify(items.map((i) => [i.variantId, i.qty]));
   const pin = /^[1-9]\d{5}$/.test(v.shippingPincode) ? v.shippingPincode : "";
@@ -74,6 +76,7 @@ export default function Checkout() {
   useEffect(() => {
     if (!ready || status === "loading" || !items.length) return;
     let live = true;
+    setQuoting(true);
     setQuoteErr("");
     api("/api/checkout/quote", "POST", {
       items: items.map((i) => ({ variantId: i.variantId, qty: i.qty })),
@@ -92,12 +95,31 @@ export default function Checkout() {
         if (!live) return;
         setQuote(null);
         setQuoteErr(e instanceof Error ? e.message : "Could not calculate total");
+      })
+      .finally(() => {
+        if (live) setQuoting(false);
       });
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, status, itemsKey, coupon, couponTick, pin, choice]);
 
-  if (!ready || status === "loading") return <p className="p-6" role="status" aria-live="polite">Loading...</p>;
+  if (!ready || status === "loading")
+    return (
+      <main className="max-w-xl mx-auto p-4 space-y-4" aria-busy="true" aria-live="polite">
+        <span className="sr-only" role="status">Loading checkout...</span>
+        <div className="skeleton h-8 w-36" />
+        <div className="surface p-4 space-y-2">
+          <div className="skeleton h-4 w-full" />
+          <div className="skeleton h-4 w-4/5" />
+          <div className="skeleton h-6 w-32 mt-2" />
+        </div>
+        <div className="surface p-4 space-y-3">
+          <div className="skeleton h-10 w-full" />
+          <div className="skeleton h-10 w-full" />
+          <div className="skeleton h-20 w-full" />
+        </div>
+      </main>
+    );
   if (!items.length) return <main className="p-6 text-center"><p>Your cart is empty.</p></main>;
 
   const blocked = !!pin && !!quote && !quote.deliverable;
@@ -141,7 +163,9 @@ export default function Checkout() {
       const finish = () => {
         clearPending();
         clear();
-        router.push(loggedIn ? `/orders/${orderId}` : `/track/${token}`);
+        const dest = loggedIn ? `/orders/${orderId}` : `/track/${token}`;
+        startNavigationFeedback(dest);
+        router.push(dest);
       };
 
       if (method === "cod") return finish();
@@ -206,7 +230,10 @@ export default function Checkout() {
           {quote && quote.shipping > 0 && quote.freeShippingAbove > 0 && (
             <p className="text-xs text-[var(--accent)]">Add {inr(Math.max(quote.freeShippingAbove - quote.subtotal, 0))} more for free shipping</p>
           )}
-          <p className={`${row} mt-1 border-t border-[var(--line)] pt-2 font-semibold text-base`}><span>Total</span><span>{inr(grand)}</span></p>
+          <p className={`${row} mt-1 border-t border-[var(--line)] pt-2 font-semibold text-base`}>
+            <span>Total</span>
+            <span>{quoting ? "Calculating..." : inr(grand)}</span>
+          </p>
         </div>
         {quoteErr && <FormMessage msg={quoteErr} status="error" />}
       </div>
@@ -215,16 +242,16 @@ export default function Checkout() {
         <label htmlFor="coupon-code" className="block text-sm font-medium text-[var(--ink)]">Coupon code</label>
         <div className="flex gap-2">
           <input id="coupon-code" className="input flex-1 text-sm uppercase"
-            value={codeInput} onChange={(e) => setCodeInput(e.target.value)} />
-          <button type="button" className="btn btn-outline btn-sm"
+            value={codeInput} onChange={(e) => setCodeInput(e.target.value)} disabled={loading} />
+          <button type="button" className="btn btn-outline btn-sm" disabled={quoting || loading || !codeInput.trim()}
             onClick={() => {
               setCouponMsg("");
               setCouponStatus("");
               setCoupon(codeInput.trim().toUpperCase());
               setCouponTick((n) => n + 1);
-            }}>Apply</button>
+            }}>{quoting ? "Applying..." : "Apply"}</button>
           {coupon && (
-            <button type="button" className="btn btn-link btn-sm"
+            <button type="button" className="btn btn-link btn-sm" disabled={quoting || loading}
               onClick={() => { setCoupon(""); setCodeInput(""); setCouponMsg(""); setCouponStatus(""); }}>Remove</button>
           )}
         </div>
@@ -310,7 +337,7 @@ export default function Checkout() {
 
         {!loggedIn && <TurnstileWidget onToken={setCaptchaToken} resetKey={resetKey} />}
         <FormMessage msg={msg} status={actionStatus} />
-        <SubmitButton loading={loading} disabled={!quote || blocked}>
+        <SubmitButton loading={loading} disabled={!quote || blocked || quoting}>
           {method === "cod" ? `Place order (pay ${inr(grand)} on delivery)` : `Pay ${inr(grand)}`}
         </SubmitButton>
       </form>
