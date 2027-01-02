@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { requireAdminAny } from "@/lib/requireAdmin";
 import { maybeExpireStaleOrders } from "@/lib/expiry";
-import { prisma } from "@/lib/prisma";
+import { getAdminQueueCounts, type AdminQueueCounts } from "@/lib/adminAlerts";
 import { getSettings } from "@/lib/settings";
 import AdminNav from "@/components/admin/AdminNav";
 
@@ -19,16 +19,29 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   if (!session) redirect("/login?next=/admin");
   const need2fa = process.env.ADMIN_REQUIRE_2FA === "1" && !(session.user as any)?.tf;
 
-  let low = 0;
+  let counts: AdminQueueCounts = {
+    lowStock: 0,
+    outOfStock: 0,
+    toShip: 0,
+    ordersPaid: 0,
+    ordersProcessing: 0,
+    returnsPending: 0,
+    returnsRequested: 0,
+    returnsApproved: 0,
+    returnsReceived: 0,
+    reviewsPending: 0,
+    overdueShip: 0,
+    alerts: 0,
+  };
   if (!need2fa) {
     await maybeExpireStaleOrders();
     const { lowStockThreshold: t } = await getSettings();
-    low = await prisma.variant.count({ where: { stock: { lte: t } } });
+    counts = await getAdminQueueCounts(t);
   }
 
   return (
     <div className="admin-shell">
-      <AdminNav lowStock={low} />
+      <AdminNav counts={counts} />
       <main className="admin-main">{children}</main>
     </div>
   );

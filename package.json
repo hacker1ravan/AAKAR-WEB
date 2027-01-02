@@ -12,6 +12,8 @@
     "db:seed": "prisma db seed",
     "db:demo": "tsx prisma/seed-demo.ts",
     "db:studio": "prisma studio",
+    "db:backup": "tsx prisma/backup.ts",
+    "db:restore": "tsx prisma/restore.ts",
     "deploy-build": "prisma migrate deploy && next build",
     "test:e2e": "node tests/e2e.mjs"
   },

@@ -14,9 +14,9 @@ GST invoice (CGST/SGST or IGST, HSN codes, print, PDF, and attached to the "ship
 legal pages, contact form, cookie notice (when Google Analytics is used), custom 404 and error pages, and for customers
 "Download my data" and "Delete my account".
 
-**Admin panel** (`/admin`): dashboard, sales charts, products (add, edit, hide, duplicate, quick price edit),
+**Admin panel** (`/admin`): dashboard, daily alerts queue (`/admin/alerts`) with live sidebar badge counts, sales analytics (`/admin/sales`), products (add, edit, hide, duplicate, quick price edit),
 categories, low stock alerts, orders (status, courier and tracking, emails to the customer, CSV export), customers,
-returns and refunds, coupons, banners, reviews, editable pages, shipping labels, and settings (name, logo, colours,
+returns and refunds, coupons, banners, reviews, editable pages, shipping labels, database backups & restore (`/admin/backups`), and settings (name, logo, colours,
 SEO, maintenance mode, shipping, couriers, COD, pincodes, GST, WhatsApp). Orders can be searched and filtered.
 Admins can switch on two-factor login (Security) and see who changed what (Activity).
 
@@ -132,3 +132,5 @@ _deploy-later/    hosting files (see "Going live")
 `_deploy-later/` holds a hosting config (`netlify.toml`) and two GitHub Actions files (a scheduled call to the
 order-expiry route and a daily database backup). They do nothing until you are ready to deploy, so leave them
 there for now. When you are, use a separate production database and live Razorpay keys.
+
+See [docs/BACKUP-RESTORE.md](docs/BACKUP-RESTORE.md) for the full crash & wiped-database recovery plan (`npm run db:backup` / `npm run db:restore`, `/admin/backups`, Neon PITR, and nightly `pg_dump`).
