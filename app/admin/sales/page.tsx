@@ -45,7 +45,7 @@ export default async function Sales({ searchParams }: { searchParams: Promise<{ 
     }),
     prisma.order.aggregate({
       _sum: { total: true },
-      _count: true,
+      _count: { _all: true },
       where: { status: { in: PAID_STATUSES }, createdAt: { gte: prevSince, lt: since } },
     }),
     prisma.orderItem.findMany({
@@ -66,7 +66,7 @@ export default async function Sales({ searchParams }: { searchParams: Promise<{ 
   const aov = orders.length ? Math.round(revenue / orders.length) : 0;
 
   const prevRevenue = prevPaidAgg._sum.total ?? 0;
-  const prevCount = prevPaidAgg._count ?? 0;
+  const prevCount = prevPaidAgg._count._all ?? 0;
   const prevAov = prevCount ? Math.round(prevRevenue / prevCount) : 0;
 
   const units = items.reduce((s, i) => s + i.quantity, 0);

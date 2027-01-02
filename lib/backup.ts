@@ -8,15 +8,20 @@ export type BackupScope = "full" | "catalog";
 export type RestoreMode = "merge" | "replace";
 
 const reqDate = z
-  .union([z.date(), z.string().min(4).max(64)])
-  .refine((v) => !Number.isNaN(new Date(v).getTime()), "Invalid date")
-  .transform((v) => new Date(v));
+  .union([
+    z.date(),
+    z.string().min(4).max(64).refine((v) => !Number.isNaN(Date.parse(v)), "Invalid date"),
+  ])
+  .transform((v) => (v instanceof Date ? v : new Date(v)));
 
 const optDate = z
-  .union([z.date(), z.string().min(4).max(64), z.null()])
-  .optional()
-  .refine((v) => v == null || !Number.isNaN(new Date(v).getTime()), "Invalid date")
-  .transform((v) => (v == null ? null : new Date(v)));
+  .union([
+    z.date(),
+    z.string().min(4).max(64).refine((v) => !Number.isNaN(Date.parse(v)), "Invalid date"),
+    z.null(),
+    z.undefined(),
+  ])
+  .transform((v) => (v == null ? null : v instanceof Date ? v : new Date(v)));
 
 const siteSettingsSchema = z.object({
   id: z.string().min(1).max(40),
@@ -500,7 +505,7 @@ export async function restoreBackupPayload(
   const d = payload.data;
 
   const restored = await db.$transaction(
-    async (tx: Prisma.TransactionClient) => {
+    async (tx: Prisma.TransactionClient): Promise<Record<string, number>> => {
       if (effectiveMode === "replace" && payload.scope === "full") {
         // Delete in strict child-to-parent foreign-key order
         await tx.returnRequest.deleteMany();
@@ -594,6 +599,16 @@ export async function restoreBackupPayload(
         await tx.page.upsert({ where: { id }, create: pg, update: rest });
       }
 
+      const mergeCounts: Record<string, number> = {
+        siteSettings: d.siteSettings.length,
+        categories: d.categories.length,
+        products: d.products.length,
+        variants: d.variants.length,
+        banners: d.banners.length,
+        coupons: d.coupons.length,
+        pages: d.pages.length,
+      };
+
       if (payload.scope === "full") {
         for (const u of d.users ?? []) {
           const { id, ...rest } = u;
@@ -635,30 +650,19 @@ export async function restoreBackupPayload(
         await tx.$executeRawUnsafe(
           `SELECT setval(pg_get_serial_sequence('"Order"', 'invoiceNo'), COALESCE((SELECT MAX("invoiceNo") FROM "Order"), 0) + 1, false)`
         );
+
+        mergeCounts.users = d.users?.length ?? 0;
+        mergeCounts.addresses = d.addresses?.length ?? 0;
+        mergeCounts.orders = d.orders?.length ?? 0;
+        mergeCounts.orderItems = d.orderItems?.length ?? 0;
+        mergeCounts.orderEvents = d.orderEvents?.length ?? 0;
+        mergeCounts.returnRequests = d.returnRequests?.length ?? 0;
+        mergeCounts.reviews = d.reviews?.length ?? 0;
+        mergeCounts.wishlists = d.wishlists?.length ?? 0;
+        mergeCounts.auditLogs = d.auditLogs?.length ?? 0;
       }
 
-      return {
-        siteSettings: d.siteSettings.length,
-        categories: d.categories.length,
-        products: d.products.length,
-        variants: d.variants.length,
-        banners: d.banners.length,
-        coupons: d.coupons.length,
-        pages: d.pages.length,
-        ...(payload.scope === "full"
-          ? {
-              users: d.users?.length ?? 0,
-              addresses: d.addresses?.length ?? 0,
-              orders: d.orders?.length ?? 0,
-              orderItems: d.orderItems?.length ?? 0,
-              orderEvents: d.orderEvents?.length ?? 0,
-              returnRequests: d.returnRequests?.length ?? 0,
-              reviews: d.reviews?.length ?? 0,
-              wishlists: d.wishlists?.length ?? 0,
-              auditLogs: d.auditLogs?.length ?? 0,
-            }
-          : {}),
-      };
+      return mergeCounts;
     },
     { timeout: 60000, maxWait: 10000 }
   );

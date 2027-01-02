@@ -46,12 +46,12 @@ export default async function Dashboard() {
     activeCouponCount,
   ] = await Promise.all([
     getAdminQueueCounts(t),
-    prisma.order.aggregate({ _sum: { total: true }, _count: true, where: { status: { in: PAID_STATUSES } } }),
-    prisma.order.aggregate({ _sum: { total: true }, _count: true, where: { status: { in: PAID_STATUSES }, createdAt: { gte: startOfToday } } }),
-    prisma.order.aggregate({ _sum: { total: true }, _count: true, where: { status: { in: PAID_STATUSES }, createdAt: { gte: sevenDaysAgo } } }),
-    prisma.order.aggregate({ _sum: { total: true }, _count: true, where: { status: { in: PAID_STATUSES }, createdAt: { gte: fourteenDaysAgo, lt: sevenDaysAgo } } }),
-    prisma.order.aggregate({ _sum: { total: true }, _count: true, where: { status: { in: PAID_STATUSES }, createdAt: { gte: thirtyDaysAgo } } }),
-    prisma.order.groupBy({ by: ["status"], _count: true }),
+    prisma.order.aggregate({ _sum: { total: true }, _count: { _all: true }, where: { status: { in: PAID_STATUSES } } }),
+    prisma.order.aggregate({ _sum: { total: true }, _count: { _all: true }, where: { status: { in: PAID_STATUSES }, createdAt: { gte: startOfToday } } }),
+    prisma.order.aggregate({ _sum: { total: true }, _count: { _all: true }, where: { status: { in: PAID_STATUSES }, createdAt: { gte: sevenDaysAgo } } }),
+    prisma.order.aggregate({ _sum: { total: true }, _count: { _all: true }, where: { status: { in: PAID_STATUSES }, createdAt: { gte: fourteenDaysAgo, lt: sevenDaysAgo } } }),
+    prisma.order.aggregate({ _sum: { total: true }, _count: { _all: true }, where: { status: { in: PAID_STATUSES }, createdAt: { gte: thirtyDaysAgo } } }),
+    prisma.order.groupBy({ by: ["status"], _count: { _all: true } }),
     prisma.order.findMany({
       where: { status: { in: PAID_STATUSES } },
       orderBy: { createdAt: "desc" },
@@ -83,7 +83,7 @@ export default async function Dashboard() {
     prisma.coupon.count({ where: { active: true } }),
   ]);
 
-  const byStatus = new Map(statusGroups.map((s) => [s.status, s._count]));
+  const byStatus = new Map(statusGroups.map((s) => [s.status, s._count._all]));
 
   // Build 7-day trend points
   const dailyMap = new Map<string, { label: string; total: number; count: number }>();
@@ -109,7 +109,11 @@ export default async function Dashboard() {
   const rev7 = curr7Paid._sum.total ?? 0;
   const revPrev7 = prev7Paid._sum.total ?? 0;
   const delta7 = pctChange(rev7, revPrev7);
-  const aov30 = curr30Paid._count ? Math.round((curr30Paid._sum.total ?? 0) / curr30Paid._count) : 0;
+  const countToday = todayPaid._count._all;
+  const count7 = curr7Paid._count._all;
+  const count30 = curr30Paid._count._all;
+  const countAll = allTimePaid._count._all;
+  const aov30 = count30 ? Math.round((curr30Paid._sum.total ?? 0) / count30) : 0;
 
   return (
     <div className="p-4 md:p-6 space-y-6 max-w-6xl mx-auto">
@@ -160,26 +164,26 @@ export default async function Dashboard() {
         <div className="stat-card">
           <p className="stat-label">Today</p>
           <p className="stat-value">{inr(todayPaid._sum.total ?? 0)}</p>
-          <p className="text-xs text-[var(--ink-soft)] mt-1">{todayPaid._count} paid order{todayPaid._count === 1 ? "" : "s"}</p>
+          <p className="text-xs text-[var(--ink-soft)] mt-1">{countToday} paid order{countToday === 1 ? "" : "s"}</p>
         </div>
         <div className="stat-card">
           <p className="stat-label">Last 7 days</p>
           <p className="stat-value">{inr(rev7)}</p>
           <p className="text-xs text-[var(--ink-soft)] mt-1">
-            {curr7Paid._count} orders {delta7 ? `· ${delta7}` : ""}
+            {count7} orders {delta7 ? `· ${delta7}` : ""}
           </p>
         </div>
         <div className="stat-card">
           <p className="stat-label">Last 30 days</p>
           <p className="stat-value">{inr(curr30Paid._sum.total ?? 0)}</p>
           <p className="text-xs text-[var(--ink-soft)] mt-1">
-            {curr30Paid._count} orders · Avg {inr(aov30)}
+            {count30} orders · Avg {inr(aov30)}
           </p>
         </div>
         <div className="stat-card">
           <p className="stat-label">All-time revenue</p>
           <p className="stat-value">{inr(allTimePaid._sum.total ?? 0)}</p>
-          <p className="text-xs text-[var(--ink-soft)] mt-1">{allTimePaid._count} lifetime paid orders</p>
+          <p className="text-xs text-[var(--ink-soft)] mt-1">{countAll} lifetime paid orders</p>
         </div>
       </div>
 
