@@ -1,5 +1,11 @@
 import { z } from "zod";
 import { isStateCode } from "./gst";
+import { cleanSingleLine, stripControlChars } from "./sanitize";
+
+const line = (min = 0, max = 120) =>
+  z.string().transform(cleanSingleLine).pipe(z.string().min(min).max(max));
+const multi = (min = 0, max = 5000) =>
+  z.string().transform((v) => stripControlChars(v, true)).pipe(z.string().min(min).max(max));
 
 const httpUrl = z
   .string()
@@ -17,11 +23,11 @@ const MAX_INT4 = 2_000_000_000;
 
 export const productSchema = z
   .object({
-    name: z.string().trim().min(1).max(120),
-    description: z.string().trim().min(1).max(5000),
+    name: line(1, 120),
+    description: multi(1, 5000),
     price: z.number().int().positive().max(MAX_INT4), // paise
     comparePrice: z.number().int().min(0).max(MAX_INT4), // MRP in paise, 0 = no sale
-    category: z.string().trim().min(1).max(40),
+    category: line(1, 40),
     images: z.array(httpUrl).min(1).max(20),
     codAvailable: z.boolean(),
     active: z.boolean(),
@@ -31,8 +37,8 @@ export const productSchema = z
       .array(
         z.object({
           id: z.string().optional(),
-          size: z.string().trim().min(1).max(40),
-          color: z.string().trim().min(1).max(40),
+          size: line(1, 40),
+          color: line(1, 40),
           stock: z.number().int().min(0).max(100_000),
         })
       )
@@ -57,12 +63,12 @@ export const productSchema = z
   );
 
 export const categorySchema = z.object({
-  name: z.string().trim().min(1).max(40),
+  name: line(1, 40),
   imageUrl: z.union([httpUrl, z.literal("")]),
   position: z.number().int().min(0).max(100_000),
   active: z.boolean(),
   codAvailable: z.boolean(),
-  sizeChart: z.string().max(3000),
+  sizeChart: multi(0, 3000),
 });
 
 export const couponSchema = z
@@ -95,9 +101,9 @@ const link = z
 export const bannerSchema = z
   .object({
     imageUrl: httpUrl,
-    title: z.string().trim().max(80),
-    subtitle: z.string().trim().max(160),
-    buttonText: z.string().trim().max(30),
+    title: line(0, 80),
+    subtitle: line(0, 160),
+    buttonText: line(0, 30),
     linkUrl: link,
     position: z.number().int().min(0).max(100_000),
     active: z.boolean(),
@@ -116,11 +122,11 @@ export const bannerData = (b: z.infer<typeof bannerSchema>) => ({
 });
 
 export const addressSchema = z.object({
-  label: z.string().trim().max(30),
-  name: z.string().trim().min(1).max(80),
+  label: line(0, 30),
+  name: line(1, 80),
   phone: z.string().regex(/^[6-9]\d{9}$/, "Mobile number must be 10 digits"),
   pincode: z.string().regex(/^[1-9]\d{5}$/, "Pincode must be 6 digits"),
   state: z.string().refine(isStateCode, "Choose a state"),
-  address: z.string().trim().min(10, "Enter the full address").max(300),
+  address: z.string().transform((v) => stripControlChars(v, true)).pipe(z.string().min(10, "Enter the full address").max(300)),
   isDefault: z.boolean(),
 });

@@ -1,12 +1,14 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
+import { requireAdminPage } from "@/lib/requireAdmin";
 import { inr } from "@/lib/format";
 import { DataTable } from "@/components/admin/DataTable";
 import { fmtDate } from "@/lib/format";
 
 export default async function Customer({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
+  await requireAdminPage(`/admin/customers/${id}`);
   const user = await prisma.user.findUnique({
     where: { id },
     select: { id: true, name: true, email: true, createdAt: true },

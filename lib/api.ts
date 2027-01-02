@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import type { ZodType } from "zod";
+import type { Session } from "next-auth";
 import { requireAdmin } from "./requireAdmin";
 import { audit, summarize } from "./audit";
 import { clientIp } from "./rateLimit";
@@ -17,7 +18,7 @@ type Ctx = { params: Promise<Record<string, string>> };
 export function adminRoute<T = any>(
   handler: (
     req: Request,
-    c: { params: Record<string, string>; body: T }
+    c: { params: Record<string, string>; body: T; session: Session }
   ) => Promise<Response>,
   schema?: ZodType<T, any, any>
 ) {
@@ -34,15 +35,21 @@ export function adminRoute<T = any>(
       body = p.data;
     }
     try {
-      const res = await handler(req, { params: (await ctx?.params) ?? {}, body });
-      const path = new URL(req.url).pathname;
-      if ((req.method !== "GET" || path.includes("/export")) && res.status < 400)
+      const params = (await ctx?.params) ?? {};
+      const res = await handler(req, { params, body, session });
+      const url = new URL(req.url);
+      const path = url.pathname;
+      if ((req.method !== "GET" || path.includes("/export")) && res.status < 400 && path !== "/api/admin/upload") {
+        const target = params.id || params.slug || "";
+        const details = summarize(body) || (path.includes("/export") && url.search ? url.search.slice(0, 200) : "");
         await audit({
           actor: session.user as any,
           action: `${req.method} ${path}`,
-          details: summarize(body),
+          target,
+          details,
           ip: clientIp(req),
         });
+      }
       return res;
     } catch (e: any) {
       if (e?.code === "P2025") return fail("Not found", 404);

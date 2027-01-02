@@ -3,12 +3,16 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { rateLimit, clientIp } from "@/lib/rateLimit";
 import { issueVerification } from "@/lib/verification";
+import { verifyCaptcha } from "@/lib/captcha";
+import { cleanSingleLine } from "@/lib/sanitize";
 import { ok, fail } from "@/lib/api";
 
 const schema = z.object({
-  name: z.string().trim().min(1).max(80),
-  email: z.string().email(),
+  name: z.string().transform(cleanSingleLine).pipe(z.string().min(1).max(80)),
+  email: z.string().trim().email(),
   password: z.string().min(8).max(100),
+  website: z.string().max(0).optional().default(""),
+  captchaToken: z.string().optional(),
 });
 
 export async function POST(req: Request) {
@@ -16,6 +20,7 @@ export async function POST(req: Request) {
 
   const parsed = schema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return fail("Invalid input");
+  if (!(await verifyCaptcha(parsed.data.captchaToken, req))) return fail("Please complete the verification check.");
 
   const { name, password } = parsed.data;
   const email = parsed.data.email.toLowerCase();

@@ -1,15 +1,13 @@
 import Link from "next/link";
-import { prisma } from "@/lib/prisma";
 import { getSettings } from "@/lib/settings";
+import { getCategoriesCached } from "@/lib/catalog";
 import HeaderActions from "./HeaderActions";
 import MobileMenu from "./MobileMenu";
 import { cld } from "@/lib/img";
 
 export default async function Header() {
-  const [s, cats] = await Promise.all([
-    getSettings(),
-    prisma.category.findMany({ where: { active: true }, orderBy: [{ position: "asc" }, { name: "asc" }] }),
-  ]);
+  const [s, allCats] = await Promise.all([getSettings(), getCategoriesCached()]);
+  const cats = allCats.filter((c) => c.active);
   const action =
     "inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] px-2.5 py-1.5 text-[var(--ink-soft)] transition hover:bg-[var(--surface-2)] hover:text-[var(--ink)]";
   return (
@@ -17,7 +15,7 @@ export default async function Header() {
       <div className="container-x flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3.5">
         <Link href="/" className="shrink-0 font-serif text-2xl font-semibold tracking-tight">
           {s.logoUrl ? (
-            <img src={cld(s.logoUrl, 400)} alt={s.siteName} className="h-9 w-auto" />
+            <img src={cld(s.logoUrl, 320)} alt={s.siteName} decoding="async" fetchPriority="high" className="h-9 w-auto" />
           ) : (
             s.siteName
           )}

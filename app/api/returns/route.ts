@@ -4,17 +4,20 @@ import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { getSettings } from "@/lib/settings";
 import { sendMail } from "@/lib/mailer";
+import { rateLimit } from "@/lib/rateLimit";
+import { cleanSingleLine, stripControlChars } from "@/lib/sanitize";
 import { ok, fail } from "@/lib/api";
 
 const schema = z.object({
-  orderId: z.string().min(1),
-  reason: z.string().trim().min(1).max(200),
-  details: z.string().max(500),
+  orderId: z.string().min(1).max(100),
+  reason: z.string().transform(cleanSingleLine).pipe(z.string().min(1).max(200)),
+  details: z.string().transform((v) => stripControlChars(v, true)).pipe(z.string().max(500)),
 });
 
 export async function POST(req: Request) {
   const user = (await getServerSession(authOptions))?.user as any;
   if (!user) return fail("Please log in", 401);
+  if (!(await rateLimit(`return:${user.id}`, 10, 600))) return fail("Too many requests. Try again shortly.", 429);
 
   const p = schema.safeParse(await req.json().catch(() => null));
   if (!p.success) return fail("Invalid input");

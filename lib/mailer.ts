@@ -230,7 +230,11 @@ export async function sendMail(
     const providers = mailProviders();
     // No email account set up yet (normal while developing): show the email in the terminal instead.
     if (providers.length === 0) {
-      console.log(`\n[email not sent: SMTP not configured]\nTo: ${to}\nSubject: ${subject}\n${lines.join("\n")}${button ? `\n${button.text}: ${button.url}` : ""}${attachments?.length ? `\n[attachments: ${attachments.map((a) => `${a.filename} (${a.content.length} bytes)`).join(", ")}]` : ""}\n`);
+      if (process.env.NODE_ENV === "production") {
+        console.warn(`[email not sent: SMTP not configured] Subject: ${subject}`);
+      } else {
+        console.log(`\n[email not sent: SMTP not configured]\nTo: ${to}\nSubject: ${subject}\n${lines.join("\n")}${button ? `\n${button.text}: ${button.url}` : ""}${attachments?.length ? `\n[attachments: ${attachments.map((a) => `${a.filename} (${a.content.length} bytes)`).join(", ")}]` : ""}\n`);
+      }
       return false;
     }
     const s = await getSettings();
@@ -268,7 +272,11 @@ export async function sendRenderedMail(
     }
     const providers = mailProviders();
     if (providers.length === 0) {
-      console.log(`\n[email not sent: SMTP not configured]\n${preview()}\n`);
+      if (process.env.NODE_ENV === "production") {
+        console.warn(`[email not sent: SMTP not configured] Subject: ${subject}`);
+      } else {
+        console.log(`\n[email not sent: SMTP not configured]\n${preview()}\n`);
+      }
       return;
     }
     const s = await getSettings();

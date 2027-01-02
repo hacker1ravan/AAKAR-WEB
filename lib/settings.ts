@@ -1,8 +1,9 @@
 import { cache } from "react";
+import { unstable_cache, revalidateTag } from "next/cache";
 import { prisma } from "./prisma";
 
-// The settings row is created the first time anything asks for it.
-export const getSettings = cache(async () => {
+// Direct uncached read (used by admin settings form so edits always show fresh DB values).
+export async function getFreshSettings() {
   const s = await prisma.siteSettings.findUnique({ where: { id: "main" } });
   if (s) return s;
   try {
@@ -11,4 +12,16 @@ export const getSettings = cache(async () => {
     // another request created it at the same moment
     return prisma.siteSettings.findUniqueOrThrow({ where: { id: "main" } });
   }
+}
+
+const fetchCachedSettings = unstable_cache(getFreshSettings, ["site-settings"], {
+  revalidate: 120,
+  tags: ["settings"],
 });
+
+// Cached per-request AND across requests for fast storefront page renders.
+export const getSettings = cache(fetchCachedSettings);
+
+export function revalidateSettings() {
+  revalidateTag("settings");
+}

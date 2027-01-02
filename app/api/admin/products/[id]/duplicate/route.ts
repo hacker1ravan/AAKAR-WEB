@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { adminRoute, ok, fail } from "@/lib/api";
+import { revalidateCatalog } from "@/lib/catalog";
 
 // The copy is hidden and has stock 0 until you edit and publish it
 export const POST = adminRoute(async (_, { params }) => {
@@ -20,5 +21,6 @@ export const POST = adminRoute(async (_, { params }) => {
       variants: { create: p.variants.map((v) => ({ size: v.size, color: v.color, stock: 0 })) },
     },
   });
+  revalidateCatalog({ products: true });
   return ok({ id: copy.id }, 201);
 });

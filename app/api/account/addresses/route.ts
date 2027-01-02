@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/requireUser";
 import { addressSchema } from "@/lib/schemas";
+import { rateLimit } from "@/lib/rateLimit";
 import { ok, fail } from "@/lib/api";
 
 const list = (userId: string) =>
@@ -15,6 +16,7 @@ export async function GET() {
 export async function POST(req: Request) {
   const user = await requireUser();
   if (!user) return fail("Please log in", 401);
+  if (!(await rateLimit(`addr:${user.id}`, 30, 600))) return fail("Too many requests. Try again shortly.", 429);
   const p = addressSchema.safeParse(await req.json().catch(() => null));
   if (!p.success) return fail(p.error.issues[0].message);
 

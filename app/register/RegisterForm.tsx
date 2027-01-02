@@ -3,9 +3,12 @@ import { useState } from "react";
 import Link from "next/link";
 import { api } from "@/lib/fetcher";
 import { FormMessage } from "@/components/ui/fields";
+import TurnstileWidget, { captchaConfigured } from "@/components/TurnstileWidget";
 
 export default function RegisterForm({ initialEmail }: { initialEmail: string }) {
-  const [form, setForm] = useState({ name: "", email: initialEmail, password: "" });
+  const [form, setForm] = useState({ name: "", email: initialEmail, password: "", website: "" });
+  const [captchaToken, setCaptchaToken] = useState("");
+  const [resetKey, setResetKey] = useState(0);
   const [error, setError] = useState("");
   const [sent, setSent] = useState(false);
   const [note, setNote] = useState("");
@@ -13,15 +16,21 @@ export default function RegisterForm({ initialEmail }: { initialEmail: string })
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (captchaConfigured && !captchaToken) {
+      setError("Please complete the verification check.");
+      return;
+    }
     setLoading(true);
     setError("");
     try {
-      await api("/api/auth/register", "POST", form);
+      await api("/api/auth/register", "POST", { ...form, captchaToken });
       setSent(true);
     } catch (err: any) {
       setError(err.message || "Something went wrong");
+    } finally {
+      setResetKey((k) => k + 1);
+      setLoading(false);
     }
-    setLoading(false);
   }
 
   async function resend() {
@@ -70,6 +79,9 @@ export default function RegisterForm({ initialEmail }: { initialEmail: string })
             value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })}
             minLength={8} required />
         </label>
+        <input className="hidden" tabIndex={-1} autoComplete="off" aria-hidden="true" value={form.website}
+          onChange={(e) => setForm({ ...form, website: e.target.value })} />
+        <TurnstileWidget onToken={setCaptchaToken} resetKey={resetKey} />
         <button disabled={loading} className="btn btn-dark btn-block">
           {loading ? "Creating..." : "Register"}
         </button>

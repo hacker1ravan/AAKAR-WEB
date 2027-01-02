@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { getSettings } from "@/lib/settings";
+import { requireAdminPage } from "@/lib/requireAdmin";
 import { stateName } from "@/lib/gst";
 import { inr } from "@/lib/format";
 import PrintButton from "@/components/PrintButton";
@@ -10,6 +11,7 @@ export const metadata = { title: "Shipping label", robots: { index: false } };
 // A 100 x 150 mm label to print and stick on the parcel
 export default async function Label({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
+  await requireAdminPage(`/admin/orders/${id}/label`);
   const [order, s] = await Promise.all([
     prisma.order.findUnique({ where: { id }, include: { items: true } }),
     getSettings(),

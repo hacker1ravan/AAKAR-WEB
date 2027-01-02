@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { adminRoute, ok, fail } from "@/lib/api";
 import { rateLimit, clientIp } from "@/lib/rateLimit";
 import { productSchema } from "@/lib/schemas";
+import { revalidateCatalog } from "@/lib/catalog";
 
 // Public catalog feed. Bounded so the response can never grow without limit as the catalog does.
 // Optional ?limit (1-200, default 100) and ?skip page through it; the response stays a plain array.
@@ -34,11 +35,10 @@ export const POST = adminRoute(async (_, { body }) => {
   const { variants, ...data } = body;
   const cat = await prisma.category.findUnique({ where: { name: data.category }, select: { id: true } });
   if (!cat) return fail("Category does not exist", 400);
-  return ok(
-    await prisma.product.create({
-      data: { ...data, variants: { create: variants.map(({ id, ...v }) => v) } },
-      include: { variants: true },
-    }),
-    201
-  );
+  const created = await prisma.product.create({
+    data: { ...data, variants: { create: variants.map(({ id, ...v }) => v) } },
+    include: { variants: true },
+  });
+  revalidateCatalog({ products: true, productIds: [created.id] });
+  return ok(created, 201);
 }, productSchema);

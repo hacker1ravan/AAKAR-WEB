@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { adminRoute, ok, fail } from "@/lib/api";
 import { categorySchema } from "@/lib/schemas";
+import { revalidateCatalog } from "@/lib/catalog";
 
 export const GET = adminRoute(async () => {
   const [cats, counts] = await Promise.all([
@@ -14,5 +15,7 @@ export const GET = adminRoute(async () => {
 export const POST = adminRoute(async (_, { body }) => {
   if (await prisma.category.findUnique({ where: { name: body.name } }))
     return fail("Category already exists", 409);
-  return ok(await prisma.category.create({ data: body }), 201);
+  const created = await prisma.category.create({ data: body });
+  revalidateCatalog({ categories: true, products: true });
+  return ok(created, 201);
 }, categorySchema);

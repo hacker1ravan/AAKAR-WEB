@@ -4,7 +4,7 @@ import { GSTIN_PATTERN } from "@/lib/gst";
 import { couriersProblem } from "@/lib/couriers";
 import { prisma } from "@/lib/prisma";
 import { adminRoute, ok } from "@/lib/api";
-import { getSettings } from "@/lib/settings";
+import { getFreshSettings, revalidateSettings } from "@/lib/settings";
 
 const hex = z.string().regex(/^#[0-9a-fA-F]{6}$/);
 const httpUrl = z
@@ -63,7 +63,7 @@ const schema = z.object({
   whatsappNumber: z.string().regex(/^\d{0,15}$/, "digits only"),
 });
 
-export const GET = adminRoute(async () => ok(await getSettings()));
+export const GET = adminRoute(async () => ok(await getFreshSettings()));
 
 export const PUT = adminRoute(async (_, { body }) => {
   const data = { ...body, siteUrl: body.siteUrl.replace(/\/$/, "") };
@@ -72,6 +72,7 @@ export const PUT = adminRoute(async (_, { body }) => {
     update: data,
     create: { id: "main", ...data },
   });
+  revalidateSettings();
   revalidatePath("/", "layout");
   return ok(saved);
 }, schema);

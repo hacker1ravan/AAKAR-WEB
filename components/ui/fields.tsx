@@ -73,7 +73,7 @@ export const ImageField = ({ label, value, onChange, hint }: F<string> & { hint?
           <button type="button" className="btn btn-link btn-sm" onClick={() => onChange("")}>Remove</button>
         </div>
       )}
-      <input type="file" accept="image/*" className="block mt-1" disabled={busy}
+      <input type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif" className="block mt-1" disabled={busy}
         onChange={async (e) => {
           const f = e.target.files?.[0];
           if (!f) return;

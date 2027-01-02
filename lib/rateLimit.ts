@@ -28,7 +28,9 @@ export async function rateLimit(key: string, max: number, windowSec: number) {
     return (rows[0]?.count ?? 1) <= max;
   } catch (e) {
     console.error("rateLimit", e);
-    if (key.startsWith("login:") || key.startsWith("2fa:")) return false;
+    if (/^(login:|login-ip:|2fa:|register:|forgot:|reset:|verify:|resend:|pw:|delete:)/.test(key)) {
+      return false;
+    }
     return true; // avoid blocking storefront browsing on a transient DB hiccup
   }
 }

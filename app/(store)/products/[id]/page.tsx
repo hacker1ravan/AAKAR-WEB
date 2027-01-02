@@ -5,6 +5,12 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { getSettings } from "@/lib/settings";
+import {
+  getApprovedReviewsCached,
+  getCategoriesCached,
+  getProductCached,
+  getRelatedProductsCached,
+} from "@/lib/catalog";
 import Price from "@/components/Price";
 import AddToCart from "@/components/AddToCart";
 import PincodeCheck from "@/components/PincodeCheck";
@@ -18,29 +24,31 @@ type P = { params: Promise<{ id: string }> };
 
 export async function generateMetadata({ params }: P): Promise<Metadata> {
   const { id } = await params;
-  const p = await prisma.product.findUnique({ where: { id } });
+  const p = await getProductCached(id);
   if (!p || !p.active) return {};
   return { title: p.name, description: p.description.slice(0, 160), openGraph: { images: p.images.slice(0, 1) }, alternates: { canonical: `/products/${p.id}` } };
 }
 
 export default async function ProductPage({ params }: P) {
   const { id } = await params;
-  const p = await prisma.product.findUnique({ where: { id }, include: { variants: true } });
+  const [p, s, allCats, reviews, session] = await Promise.all([
+    getProductCached(id),
+    getSettings(),
+    getCategoriesCached(),
+    getApprovedReviewsCached(id),
+    getServerSession(authOptions),
+  ]);
   if (!p || !p.active) notFound();
 
-  const user = (await getServerSession(authOptions))?.user as any;
+  const cat = allCats.find((c) => c.name === p.category) ?? null;
+  // A product whose category has been switched off is not for sale.
+  if (cat && !cat.active) notFound();
+
+  const user = session?.user as any;
   const variantIds = p.variants.map((v) => v.id);
 
-  const [s, cat, related, reviews, bought, mine] = await Promise.all([
-    getSettings(),
-    prisma.category.findUnique({ where: { name: p.category } }),
-    prisma.product.findMany({
-      where: { active: true, category: p.category, NOT: { id: p.id } },
-      include: { variants: true },
-      orderBy: { createdAt: "desc" },
-      take: 4,
-    }),
-    prisma.review.findMany({ where: { productId: p.id, status: "approved" }, orderBy: { createdAt: "desc" }, take: 50 }),
+  const [related, bought, mine] = await Promise.all([
+    getRelatedProductsCached(p.category, p.id),
     user
       ? prisma.order.findFirst({
           where: { userId: user.id, status: "delivered", items: { some: { OR: [{ productId: p.id }, { variantId: { in: variantIds } }] } } },
@@ -49,9 +57,6 @@ export default async function ProductPage({ params }: P) {
       : null,
     user ? prisma.review.findUnique({ where: { productId_userId: { productId: p.id, userId: user.id } } }) : null,
   ]);
-
-  // A product whose category has been switched off is not for sale.
-  if (cat && !cat.active) notFound();
 
   const codOk = s.codEnabled && p.codAvailable && cat?.codAvailable !== false;
   const avg = reviews.length ? reviews.reduce((n, r) => n + r.rating, 0) / reviews.length : 0;

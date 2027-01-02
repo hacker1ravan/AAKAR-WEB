@@ -1,5 +1,7 @@
+import { requireAdminPage } from "@/lib/requireAdmin";
 import ProductForm from "../ProductForm";
 
-export default function NewProduct() {
+export default async function NewProduct() {
+  await requireAdminPage("/admin/products/new");
   return <ProductForm />;
 }

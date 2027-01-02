@@ -5,6 +5,7 @@ import { getInvoice } from "./invoice";
 import { invoicePdf } from "./invoicePdf";
 import { orderSummaryHtml, reviewPromptHtml } from "./emailTemplates";
 import { renderOrderEmail } from "./orderEmail";
+import { revalidateCatalog } from "./catalog";
 
 // Errors safe to show to the admin
 export class OrderError extends Error {}
@@ -59,7 +60,7 @@ const ALLOWED_TRANSITIONS: Record<string, string[]> = {
 export async function setOrderStatus(orderId: string, status: string, o: Opts = {}) {
   const { note = "", notify = true } = o;
 
-  const order = await prisma.$transaction(async (tx) => {
+  const { order, restockedProductIds } = await prisma.$transaction(async (tx) => {
     const prev = await tx.order.findUnique({ where: { id: orderId }, include: { items: true } });
     if (!prev) throw new OrderError("Order not found");
     if (o.onlyFrom && !o.onlyFrom.includes(prev.status))
@@ -88,12 +89,15 @@ export async function setOrderStatus(orderId: string, status: string, o: Opts = 
       throw new OrderError("This order has already moved on and can no longer be changed here.");
 
     // Cancelling puts the stock (and the coupon use) back, exactly once.
+    const restockedProductIds: string[] = [];
     if (status === "cancelled") {
-      for (const i of prev.items)
+      for (const i of prev.items) {
         await tx.variant.updateMany({
           where: { id: i.variantId },
           data: { stock: { increment: i.quantity } },
         });
+        if (i.productId) restockedProductIds.push(i.productId);
+      }
       if (prev.couponCode)
         await tx.coupon.updateMany({
           where: { code: prev.couponCode, usedCount: { gt: 0 } },
@@ -102,12 +106,17 @@ export async function setOrderStatus(orderId: string, status: string, o: Opts = 
     }
 
     await tx.orderEvent.create({ data: { orderId, status, note } });
-    return tx.order.findUniqueOrThrow({
+    const updated = await tx.order.findUniqueOrThrow({
       where: { id: orderId },
       // never include the password hash
       include: { user: { select: { name: true, email: true, role: true } } },
     });
+    return { order: updated, restockedProductIds };
   });
+
+  if (restockedProductIds.length) {
+    revalidateCatalog({ products: true, productIds: restockedProductIds });
+  }
 
   if (notify && TEXT[status]) {
     await notifyOrderStatus(order, status, note);

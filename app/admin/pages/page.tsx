@@ -1,8 +1,10 @@
 import Link from "next/link";
 import { PAGE_TITLES } from "@/lib/pages";
+import { requireAdminPage } from "@/lib/requireAdmin";
 import { DataTable } from "@/components/admin/DataTable";
 
-export default function AdminPages() {
+export default async function AdminPages() {
+  await requireAdminPage("/admin/pages");
   const rows = Object.entries(PAGE_TITLES).map(([slug, title]) => ({ id: slug, title }));
   return (
     <div className="p-4 space-y-4 max-w-2xl mx-auto">

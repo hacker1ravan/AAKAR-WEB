@@ -13,18 +13,22 @@ import { isStateCode } from "@/lib/gst";
 import { newToken } from "@/lib/token";
 import { inr } from "@/lib/format";
 import { ok, fail } from "@/lib/api";
+import { verifyCaptcha } from "@/lib/captcha";
+import { cleanSingleLine, stripControlChars } from "@/lib/sanitize";
+import { revalidateCatalog } from "@/lib/catalog";
 
 const schema = z.object({
   items: z.array(z.object({ variantId: z.string().min(1), qty: z.number().int().min(1).max(10) })).min(1).max(50),
   couponCode: z.string().max(20).optional(),
   paymentMethod: z.enum(["online", "cod"]),
-  shippingName: z.string().trim().min(1).max(80),
+  shippingName: z.string().transform(cleanSingleLine).pipe(z.string().min(1).max(80)),
   shippingPhone: z.string().regex(/^[6-9]\d{9}$/),
   shippingPincode: z.string().regex(/^[1-9]\d{5}$/),
   shippingState: z.string().refine(isStateCode, "choose your state"),
-  shippingAddress: z.string().trim().min(10).max(300),
-  guestEmail: z.string().email().optional(), // needed when checking out without an account
+  shippingAddress: z.string().transform((v) => stripControlChars(v, true)).pipe(z.string().min(10).max(300)),
+  guestEmail: z.string().trim().email().optional(), // needed when checking out without an account
   saveAddress: z.boolean().optional(),
+  captchaToken: z.string().optional(),
 });
 
 export async function POST(req: Request) {
@@ -35,7 +39,7 @@ export async function POST(req: Request) {
     return fail(
       "Please check: " + p.error.issues[0].path.join(".") + " (phone: 10 digits, pincode: 6 digits, choose your state)"
     );
-  const { items, couponCode, paymentMethod, guestEmail, saveAddress, ...address } = p.data;
+  const { items, couponCode, paymentMethod, guestEmail, saveAddress, captchaToken, ...address } = p.data;
 
   // Who is buying: a logged-in customer, or a guest identified by email
   let userId: string;
@@ -46,6 +50,7 @@ export async function POST(req: Request) {
   } else {
     if (!guestEmail) return fail("Enter your email address so we can send your order updates");
     if (!(await rateLimit(`order:${clientIp(req)}`, 20, 600))) return fail("Too many orders from this connection. Try again later.", 429);
+    if (!(await verifyCaptcha(captchaToken, req))) return fail("Please complete the verification check.");
     const email = guestEmail.toLowerCase();
     let guest = await prisma.user.findUnique({ where: { email } });
     if (guest && guest.role !== "guest")
@@ -67,6 +72,7 @@ export async function POST(req: Request) {
   await maybeExpireStaleOrders().catch(() => {});
 
   const crossed: string[] = [];
+  const orderedProductIds: string[] = [];
   try {
     const order = await prisma.$transaction(
       async (tx) => {
@@ -95,6 +101,7 @@ export async function POST(req: Request) {
             data: { stock: { decrement: qty } },
           });
           if (r.count === 0) throw new UserError(`${v.product.name} (${v.size}) is out of stock`);
+          orderedProductIds.push(v.productId);
           const after = await tx.variant.findUnique({ where: { id: v.id }, select: { stock: true } });
           const t = cart.s.lowStockThreshold;
           if (after && after.stock + qty > t && after.stock <= t) crossed.push(v.id);
@@ -157,6 +164,8 @@ export async function POST(req: Request) {
       },
       { maxWait: 10000, timeout: 20000 }
     );
+
+    revalidateCatalog({ products: true, productIds: orderedProductIds });
 
     if (paymentMethod === "cod") {
       const s = await getSettings();

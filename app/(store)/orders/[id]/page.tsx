@@ -18,7 +18,8 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
     }),
     getSettings(),
   ]);
-  if (!order || (order.userId !== user.id && user.role !== "admin")) notFound();
+  const isAdmin = user.role === "admin" && (process.env.ADMIN_REQUIRE_2FA !== "1" || !!user.tf);
+  if (!order || (order.userId !== user.id && !isAdmin)) notFound();
 
   return <OrderView order={order} returnWindowDays={s.returnWindowDays} invoiceHref={`/invoice/${order.id}`} />;
 }
