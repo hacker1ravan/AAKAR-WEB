@@ -14,7 +14,7 @@ export default function AdminReturns() {
   const [status, setStatus] = useState("");
   const [page, setPage] = useState(1);
   const [err, setErr] = useState("");
-  const { run, msg, status: actionStatus } = useAction();
+  const { run, loading, msg, status: actionStatus } = useAction();
 
   const load = (p = page, s = status) => {
     const params = new URLSearchParams({ page: String(p) });
@@ -69,12 +69,12 @@ export default function AdminReturns() {
           <>
             {r.status === "requested" && (
               <>
-                <button className={btn} onClick={() => act(r, "approved")}>Approve</button>
-                <button className={btn} onClick={() => act(r, "rejected")}>Reject</button>
+                <button className={btn} disabled={loading} onClick={() => act(r, "approved")}>Approve</button>
+                <button className={btn} disabled={loading} onClick={() => act(r, "rejected")}>Reject</button>
               </>
             )}
-            {r.status === "approved" && <button className={btn} onClick={() => act(r, "received")}>Mark received</button>}
-            {r.status === "received" && <button className={btn} onClick={() => act(r, "refunded")}>Refund</button>}
+            {r.status === "approved" && <button className={btn} disabled={loading} onClick={() => act(r, "received")}>Mark received</button>}
+            {r.status === "received" && <button className={btn} disabled={loading} onClick={() => act(r, "refunded")}>Refund</button>}
           </>
         )}
       />

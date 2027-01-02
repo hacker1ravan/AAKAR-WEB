@@ -40,6 +40,7 @@ export default function MobileMenu() {
   const { count } = useCart();
   const user = data?.user as any;
   const [open, setOpen] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
   const [mounted, setMounted] = useState(false);
 
   // Portals need a DOM target; only render them after mount (client-side).
@@ -139,10 +140,16 @@ export default function MobileMenu() {
                     )}
                     <button
                       type="button"
-                      onClick={() => { close(); signOut({ callbackUrl: "/" }); }}
-                      className={`${linkCls} w-full cursor-pointer text-left`}
+                      disabled={signingOut}
+                      onClick={() => {
+                        if (signingOut) return;
+                        setSigningOut(true);
+                        close();
+                        signOut({ callbackUrl: "/" });
+                      }}
+                      className={`${linkCls} w-full cursor-pointer text-left disabled:opacity-50 disabled:cursor-wait`}
                     >
-                      <span className={label}><LogOut />Logout</span>
+                      <span className={label}><LogOut />{signingOut ? "Signing out..." : "Logout"}</span>
                     </button>
                   </>
                 ) : (

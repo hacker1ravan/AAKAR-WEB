@@ -1,4 +1,5 @@
 "use client";
+import { useState } from "react";
 import { FormMessage } from "@/components/ui/fields";
 import Script from "next/script";
 import { useRouter } from "next/navigation";
@@ -13,8 +14,10 @@ export default function OrderActions({
 }: { orderId: string; accessToken?: string; canPay: boolean; amountLabel: string }) {
   const router = useRouter();
   const { run, loading, msg, status } = useAction();
+  const [active, setActive] = useState<"" | "razorpay" | "phonepe" | "cancel">("");
 
-  const pay = () =>
+  const pay = () => {
+    setActive("razorpay");
     run(async () => {
       if (!window.Razorpay) throw new Error("Payment window is still loading. Try again in a moment.");
       const rp = await api("/api/payment/create-order", "POST", { orderId, accessToken });
@@ -41,8 +44,10 @@ export default function OrderActions({
         checkout.open();
       });
     }, "");
+  };
 
-  const payPhonePe = () =>
+  const payPhonePe = () => {
+    setActive("phonepe");
     run(async () => {
       const pp = await api("/api/payment/phonepe/create", "POST", { orderId, accessToken });
       if (typeof pp.redirectUrl !== "string" || !/^https:\/\//i.test(pp.redirectUrl))
@@ -50,9 +55,11 @@ export default function OrderActions({
       window.location.href = pp.redirectUrl;
       await new Promise(() => {});
     }, "");
+  };
 
   const cancel = () => {
     if (!confirm("Cancel this order?")) return;
+    setActive("cancel");
     run(async () => {
       await api(`/api/orders/${orderId}/cancel`, "POST", { accessToken });
       router.refresh();
@@ -69,14 +76,16 @@ export default function OrderActions({
         {canPay && (
           <>
             <button disabled={loading} onClick={pay} className="btn btn-dark disabled:opacity-50">
-              {loading ? "Please wait..." : `Pay now (Razorpay) ${amountLabel}`}
+              {loading && active === "razorpay" ? "Please wait..." : `Pay now (Razorpay) ${amountLabel}`}
             </button>
             <button disabled={loading} onClick={payPhonePe} className="btn btn-outline disabled:opacity-50">
-              Pay with PhonePe
+              {loading && active === "phonepe" ? "Opening PhonePe..." : "Pay with PhonePe"}
             </button>
           </>
         )}
-        <button disabled={loading} onClick={cancel} className="btn btn-outline">Cancel order</button>
+        <button disabled={loading} onClick={cancel} className="btn btn-outline">
+          {loading && active === "cancel" ? "Cancelling..." : "Cancel order"}
+        </button>
       </div>
       <FormMessage msg={msg} status={status} />
     </div>

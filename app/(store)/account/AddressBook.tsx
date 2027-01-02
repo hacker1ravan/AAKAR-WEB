@@ -30,17 +30,17 @@ export default function AddressBook({ initial }: { initial: Addr[] }) {
           <p className="whitespace-pre-line text-[var(--ink-soft)]">{a.address}</p>
           <p className="text-[var(--ink-soft)]">{stateName(a.state)} · PIN {a.pincode}</p>
           <div className="flex gap-3 pt-1">
-            <button className="btn btn-link btn-sm" onClick={() => {
+            <button type="button" disabled={loading} className="btn btn-link btn-sm" onClick={() => {
               setEditId(a.id); setOpen(true);
               setValues({ label: a.label, name: a.name, phone: a.phone, pincode: a.pincode, state: a.state, address: a.address, isDefault: a.isDefault });
             }}>Edit</button>
             {!a.isDefault && (
-              <button className="btn btn-link btn-sm" onClick={() =>
+              <button type="button" disabled={loading} className="btn btn-link btn-sm" onClick={() =>
                 run(async () => { await api(`/api/account/addresses/${a.id}`, "PUT", { ...a, isDefault: true }); await reload(); }, "Default address changed")}>
                 Make default
               </button>
             )}
-            <button className="btn btn-link btn-sm" onClick={() => {
+            <button type="button" disabled={loading} className="btn btn-link btn-sm" onClick={() => {
               if (confirm("Delete this address?"))
                 run(async () => { await api(`/api/account/addresses/${a.id}`, "DELETE"); await reload(); }, "Address deleted");
             }}>Delete</button>

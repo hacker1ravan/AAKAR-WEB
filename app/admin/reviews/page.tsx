@@ -13,7 +13,7 @@ export default function AdminReviews() {
   const [status, setStatus] = useState("");
   const [page, setPage] = useState(1);
   const [err, setErr] = useState("");
-  const { run, msg, status: actionStatus } = useAction();
+  const { run, loading, msg, status: actionStatus } = useAction();
 
   const load = (p = page, s = status) => {
     const params = new URLSearchParams({ page: String(p) });
@@ -47,9 +47,9 @@ export default function AdminReviews() {
         ]}
         actions={(r) => (
           <>
-            {r.status !== "approved" && <button className="btn btn-link btn-sm" onClick={() => set(r.id, "approved")}>Approve</button>}
-            {r.status !== "rejected" && <button className="btn btn-link btn-sm" onClick={() => set(r.id, "rejected")}>Reject</button>}
-            <button className="btn btn-danger btn-sm" onClick={() => {
+            {r.status !== "approved" && <button className="btn btn-link btn-sm" disabled={loading} onClick={() => set(r.id, "approved")}>Approve</button>}
+            {r.status !== "rejected" && <button className="btn btn-link btn-sm" disabled={loading} onClick={() => set(r.id, "rejected")}>Reject</button>}
+            <button className="btn btn-danger btn-sm" disabled={loading} onClick={() => {
               if (confirm("Delete this review?"))
                 run(async () => { await api(`/api/admin/reviews/${r.id}`, "DELETE"); await load(); }, "Deleted");
             }}>Delete</button>

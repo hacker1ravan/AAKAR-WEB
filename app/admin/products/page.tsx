@@ -52,7 +52,7 @@ export default function AdminProducts() {
   const [hiddenOnly, setHiddenOnly] = useState(false);
   const [page, setPage] = useState(1);
   const [err, setErr] = useState("");
-  const { run, msg, status } = useAction();
+  const { run, loading, msg, status } = useAction();
 
   const load = (p = page, f = { q, cat, hiddenOnly }) => {
     const params = new URLSearchParams({ page: String(p) });
@@ -107,15 +107,15 @@ export default function AdminProducts() {
         actions={(p) => (
           <>
             <Link href={`/admin/products/${p.id}`} className="btn btn-link btn-sm">Edit</Link>
-            <button className="btn btn-link btn-sm" onClick={() => patch(p, { active: !p.active }, p.active ? "Hidden from store" : "Now visible")}>
+            <button className="btn btn-link btn-sm" disabled={loading} onClick={() => patch(p, { active: !p.active }, p.active ? "Hidden from store" : "Now visible")}>
               {p.active ? "Hide" : "Show"}
             </button>
-            <button className="btn btn-link btn-sm" onClick={() =>
+            <button className="btn btn-link btn-sm" disabled={loading} onClick={() =>
               run(async () => {
                 const r = await api(`/api/admin/products/${p.id}/duplicate`, "POST");
                 router.push(`/admin/products/${r.id}`);
               }, "")}>Duplicate</button>
-            <button className="btn btn-danger btn-sm" onClick={() => {
+            <button className="btn btn-danger btn-sm" disabled={loading} onClick={() => {
               if (confirm(`Delete "${p.name}"? Hiding it is safer.`))
                 run(async () => { await api(`/api/products/${p.id}`, "DELETE"); await load(); }, "Deleted");
             }}>Delete</button>

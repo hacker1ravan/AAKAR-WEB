@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useCart } from "./CartProvider";
 import Button from "./ui/Button";
@@ -8,14 +8,41 @@ type V = { id: string; size: string; color: string; stock: number };
 type Props = { product: { id: string; name: string; price: number; image: string; variants: V[] } };
 
 export default function AddToCart({ product }: Props) {
-  const { add } = useCart();
+  const { add, items } = useCart();
   const colors = [...new Set(product.variants.map((v) => v.color))];
   const [color, setColor] = useState(colors[0] ?? "");
   const [size, setSize] = useState("");
   const [added, setAdded] = useState(false);
+  const [cooling, setCooling] = useState(false);
+  const lockRef = useRef(false);
+  const timerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    };
+  }, []);
 
   const options = product.variants.filter((v) => v.color === color);
   const variant = options.find((v) => v.size === size);
+  const inCartQty = variant ? items.find((i) => i.variantId === variant.id)?.qty ?? 0 : 0;
+  const maxed = !!variant && inCartQty >= variant.stock;
+
+  function handleAdd() {
+    if (!variant || lockRef.current || maxed) return;
+    lockRef.current = true;
+    setCooling(true);
+    add({
+      variantId: variant.id, productId: product.id, name: product.name, image: product.image,
+      size: variant.size, color: variant.color, price: product.price, max: variant.stock,
+    });
+    setAdded(true);
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    timerRef.current = window.setTimeout(() => {
+      lockRef.current = false;
+      setCooling(false);
+    }, 650);
+  }
 
   return (
     <div className="space-y-4">
@@ -45,20 +72,27 @@ export default function AddToCart({ product }: Props) {
         variant="dark"
         size="lg"
         block
-        disabled={!variant}
-        onClick={() => {
-          if (!variant) return;
-          add({
-            variantId: variant.id, productId: product.id, name: product.name, image: product.image,
-            size: variant.size, color: variant.color, price: product.price, max: variant.stock,
-          });
-          setAdded(true);
-        }}
+        disabled={!variant || cooling || maxed}
+        aria-busy={cooling}
+        onClick={handleAdd}
       >
-        {variant ? "Add to cart" : "Select a size"}
+        {!variant
+          ? "Select a size"
+          : cooling
+          ? "Added to cart ✓"
+          : maxed
+          ? `Maximum available in cart (${variant.stock})`
+          : "Add to cart"}
       </Button>
       <p className="text-sm" role="status" aria-live="polite">
-        {added && <>Added! <Link href="/cart" className="link-underline">View cart</Link></>}
+        {added && (
+          <>
+            Added!{" "}
+            <Link href="/cart" className="link-underline font-medium">
+              View cart{inCartQty > 0 ? ` (${inCartQty})` : ""} →
+            </Link>
+          </>
+        )}
       </p>
     </div>
   );
